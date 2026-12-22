@@ -56,5 +56,9 @@
       8
     ],
     "why": "Judgement: tried from narrow to wide, stopping at the first that removes the bed contact and stability findings. 5 mm is the usual OrcaSlicer default."
+  },
+  "bed_temperature_gap_c": {
+    "value": 20,
+    "why": "Judgement: one bed temperature has to serve both filaments. PLA (65 C) and TPU (45 C), a common pair, sit right at this gap."
   }
 }

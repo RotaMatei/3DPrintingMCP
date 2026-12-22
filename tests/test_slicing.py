@@ -91,7 +91,7 @@ def test_exported_project_reopens_with_its_settings(stored, a1, tmp_path):
     with zipfile.ZipFile(got.project) as z:
         config = json.loads(z.read("Metadata/project_settings.config"))
     assert config["printer_settings_id"] == a1["machine"] and config["enable_support"] == "1"
-    assert config["different_settings_to_system"][0] == "enable_support"
+    assert set(config["different_settings_to_system"][0].split(";")) == {"enable_support", "enable_prime_tower"}  # OrcaSlicer turns the tower off for one filament
     command = [str(find_orca()), "--datadir", str(tmp_path / "data"), "--slice", "0", "--export-statistics", "--outputdir", str(tmp_path), str(got.project)]
     assert subprocess.run(command, cwd=tmp_path, timeout=60).returncode == 0
     again = json.loads((tmp_path / "plate_1.statistics.json").read_text())["summary"]

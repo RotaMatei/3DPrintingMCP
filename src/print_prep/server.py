@@ -11,7 +11,7 @@ from mcp.server.mcpserver.resolve import Elicit, Resolve
 from mcp_types import ToolAnnotations
 from pydantic import BaseModel, Field, create_model
 
-from . import check, geometry, load, optimize, printer, render, repair, slicing, store
+from . import check, geometry, load, materials, optimize, printer, render, repair, slicing, store
 from .store import Model, Part, UserError
 
 server = MCPServer(
@@ -218,6 +218,29 @@ def repair_model(model_id: str) -> dict[str, Any]:
     parts = [Part(p.name, mesh, p.slot) for p, mesh, _ in fixed]
     new = store.save(Model(parts, old.model_id, "repair", old.materials, old.settings, old.notes), model_id)
     return {"model_id": new.model_id, "repaired_from": model_id, "parts": {p.name: report for p, _, report in fixed}}
+
+
+# --- materials -----------------------------------------------------------------
+
+
+class Assignment(BaseModel):
+    """One piece of the model and the filament it gets."""
+
+    material: str = Field(description='What the user said, such as "TPU", or a full OrcaSlicer preset name')
+    region: str = Field("", description="A body or protrusion id from inspect_model")
+    box: list[list[float]] | None = Field(None, description="Instead of region: [[xmin, ymin, zmin], [xmax, ymax, zmax]] in mm")
+    slot: int = Field(0, ge=0, le=printer.MAX_SLOTS, description="Filament slot; 0 picks one. Set it for two colours of one material")
+
+
+@server.tool(annotations=STEP)
+def assign_materials(model_id: str, assignments: Annotated[list[Assignment], Field(min_length=1, max_length=64)], rest: str = "") -> dict[str, Any]:
+    """Give parts of a model their own filament. Returns a new model_id.
+
+    A region of a single solid is first cut into its own body, with no gap. rest is the material of everything else;
+    leave it empty for the printer's default. Show the user render_model with the regions highlighted when the choice
+    is not obvious, and pass on every warning. Run optimize_print afterwards.
+    """
+    return materials.assign(store.get(model_id), printer.current(), [a.model_dump() for a in assignments], rest)[1]
 
 
 # --- slice ---------------------------------------------------------------------

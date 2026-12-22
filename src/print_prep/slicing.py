@@ -32,6 +32,9 @@ RELS = (
     'Id="rel-1" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>'
 )
 
+# One per slot: without distinct colours OrcaSlicer takes two slots of the same preset for one filament and drops the prime tower.
+COLOURS = [f"#{r:02X}{g:02X}{b:02X}" for b in (0x40, 0xC0) for g in (0x30, 0x90, 0xE0) for r in (0xF0, 0x90, 0x30)][:16]
+
 
 @dataclass
 class Sliced:
@@ -126,7 +129,7 @@ def _record_changes(project: Path, changed: list[str]) -> None:
             if info.filename == name:
                 config = json.loads(data)
                 columns = config.get("different_settings_to_system") or [""] * (len(config["filament_settings_id"]) + 2)
-                columns[0] = ";".join(sorted(changed))
+                columns[0] = ";".join(sorted({*filter(None, columns[0].split(";")), *changed}))  # OrcaSlicer may have listed its own
                 config["different_settings_to_system"] = columns
                 data = json.dumps(config, indent=4).encode()
             new.writestr(info, data)
@@ -142,6 +145,10 @@ def _run(command: list[str], folder: Path, timeout: float) -> None:
         reason = ""
         if (folder / "result.json").is_file():
             reason = json.loads((folder / "result.json").read_text(encoding="utf-8", errors="replace")).get("error_string", "")
+        log = "".join(p.read_text(encoding="utf-8", errors="replace") for p in folder.glob("*.log"))
+        if "between WipeTower and" in log or "Prime tower is partially outside" in log + done.stderr + reason:
+            # shortcut: the model stays centred, so parts up to about 40 mm smaller than the bed are refused; push the model aside if that matters
+            raise OrcaError("There is no room on the bed for the prime tower next to this model. Use one filament, or print the parts separately and join them.")
         text = (done.stderr.strip() or reason or f"exit code {done.returncode}")[:600]
         raise OrcaError(f"OrcaSlicer refused to slice this: {text}")
 
@@ -165,8 +172,8 @@ def slice_model(model: Model, printer: dict, settings: dict[str, str] | None = N
             files = [write_preset(machine, "machine", printer["machine"], work / "machine.json"), write_preset(process, "process", printer["process"], work / "process.json")]
             loads = [write_preset(f, "filament", n, work / f"filament{i}.json") for i, (f, n) in enumerate(zip(filaments, names))]
             _run(
-                [str(find_orca()), "--datadir", str(work / "data"), "--load-settings", ";".join(map(str, files)), "--load-filaments", ";".join(map(str, loads)),
-                 "--slice", "0", "--export-statistics", "--export-3mf", "project.3mf", "--outputdir", str(work), str(work / "in.3mf")],
+                [str(find_orca()), "--debug", "2", "--filament-colour", ";".join(COLOURS[: len(names)]), "--datadir", str(work / "data"), "--load-settings", ";".join(map(str, files)), "--load-filaments", ";".join(map(str, loads)),
+                 *(["--arrange", "1"] if len({p.slot for p in model.parts}) > 1 else []), "--slice", "0", "--export-statistics", "--export-3mf", "project.3mf", "--outputdir", str(work), str(work / "in.3mf")],
                 work, timeout,
             )  # fmt: skip
             _record_changes(work / "project.3mf", [k for k, v in settings.items() if system.get(k) != v])

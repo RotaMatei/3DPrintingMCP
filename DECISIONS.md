@@ -25,3 +25,6 @@
   range from 20 to 40 degrees, and the optimizer may only lower a threshold down to the limit.
 - **Changed print settings are recorded in the exported 3MF** (`different_settings_to_system`). OrcaSlicer's command line
   leaves that field empty, and the app could then fall back to the system preset when it opens the file.
+- **Every slot gets its own colour, and multi-filament jobs use `--arrange 1`.** Two slots with the same preset and colour
+  count as one filament for OrcaSlicer, which then drops the prime tower without saying so. Without arranging, the
+  tower stays at a fixed spot that can lie outside small beds.
