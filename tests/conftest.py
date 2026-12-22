@@ -10,3 +10,18 @@ ENDER = ("Creality", "Creality Ender-3 V3 SE 0.4 nozzle")  # single-filament
 @pytest.fixture(scope="session")
 def profiles():
     return Profiles(profiles_dir())
+
+
+@pytest.fixture(autouse=True)
+def home(tmp_path, monkeypatch):
+    """Each test gets its own model store and printer choice."""
+    monkeypatch.setenv("PRINT_PREP_HOME", str(tmp_path / "home"))
+    return tmp_path / "home"
+
+
+@pytest.fixture
+def stored():
+    """Store a mesh as a model."""
+    from print_prep.store import Model, Part, save
+
+    return lambda mesh, name="part": save(Model([Part(name, mesh)]), name)

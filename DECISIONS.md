@@ -12,3 +12,10 @@
   Claude Code always prompts for tools with this mark, even in permissive modes.
 - **OrcaSlicer itself refuses filaments whose nozzle temperature ranges do not overlap** (PLA with PETG, for example).
   `assign_materials` checks the same rule first, so the user hears about it before slicing.
+- **Overhangs, bridges and islands are found layer by layer**, comparing each cross-section with the one below. One
+  method covers all three and measures what the printer will meet, unlike a face angle test.
+- **Images are drawn by casting one ray per pixel** with embree, which trimesh already uses. No GPU or window is needed.
+- **Protrusions are regions with a volume**: what sticks out past a flat face (a foot, a stem). They let a user's word
+  such as "feet" map to ids, and let assign_materials cut them off cleanly.
+- **Self-intersections inside one shell are reported, not fixed.** Overlapping shells are merged. Rebuilding a single
+  tangled shell needs remeshing, which would round off sharp edges.

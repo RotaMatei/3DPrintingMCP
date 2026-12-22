@@ -11,6 +11,8 @@ import zlib
 from functools import lru_cache
 from pathlib import Path
 
+from mcp.server.mcpserver.exceptions import ToolError
+
 MAGIC = 0x4F52435A
 CACHE_VERSION = 2
 VECTOR = 0x4000
@@ -19,7 +21,7 @@ INT_NIL = 2**31 - 1
 LIBRARY = "OrcaFilamentLibrary"  # filament parents shared by all vendors
 
 
-class ProfileError(Exception):
+class ProfileError(ToolError):
     """A preset or preset file that cannot be used."""
 
 

@@ -7,8 +7,10 @@ import sys
 from functools import lru_cache
 from pathlib import Path
 
+from mcp.server.mcpserver.exceptions import ToolError
 
-class OrcaError(Exception):
+
+class OrcaError(ToolError):
     """OrcaSlicer is missing or refused a job."""
 
 

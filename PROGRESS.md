@@ -7,8 +7,11 @@
     without one the form comes back as cancelled.
   - A two-filament 3MF is accepted, and the exported project re-slices to the same grams.
 
+- Stage 2: set_printer, load_model, inspect_model, render_model, check_printability, repair_model, tested through
+  a real MCP client on protocol 2026-07-28 and on the older handshake.
+
 ## Next
-- Stage 2: set_printer, load_model, inspect_model, render_model, check_printability, repair_model.
+- Stage 3: slice_and_estimate, optimize_print, export_print.
 
 ## Open problems
 - None.
