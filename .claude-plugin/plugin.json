@@ -1,0 +1,12 @@
+{
+  "name": "print-prep",
+  "version": "0.1.0",
+  "description": "Get 3D models ready for FDM printing: check, repair, find the setup with the least material, assign filaments, export a 3MF for OrcaSlicer.",
+  "mcpServers": {
+    "print-prep": {
+      "command": "uv",
+      "args": ["run", "--no-dev", "--project", "${CLAUDE_PLUGIN_ROOT}", "print-prep"],
+      "env": { "PRINT_PREP_HOME": "${CLAUDE_PLUGIN_DATA}" }
+    }
+  }
+}

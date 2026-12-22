@@ -165,8 +165,8 @@ def optimize(model: Model, intended_use: str, budget: float, progress: Callable[
         # A shape problem such as a thin wall cannot be sliced away, but some orientations may avoid it.
         blockers = {id(c): sum(f.fix in SLICER for f in c.findings) for c in candidates}
         fewest = min((len(c.findings) for c in candidates if not blockers[id(c)]), default=None)
-        rejected = [{**c.label(), "rejected_for": sorted({f.code for f in c.findings})} for c in candidates if blockers[id(c)] or len(c.findings) != fewest]
-        candidates = [c for c in candidates if not blockers[id(c)] and len(c.findings) == fewest]
+        rejected = [{**c.label(), "rejected_for": sorted({f.code for f in c.findings})} for c in candidates if blockers[id(c)]]
+        candidates = [c for c in candidates if not blockers[id(c)]]
         original = turned(model, np.array([0, 0, -1.0]))
         jobs = {}
 
@@ -205,6 +205,9 @@ def optimize(model: Model, intended_use: str, budget: float, progress: Callable[
             job.cancel()
     tried = sorted((c for c in candidates if c.result), key=lambda c: (round(c.result.grams, 2), c.result.seconds))
     rejected += [{**c.label(), "rejected_for": [c.problem]} for c in candidates if c.problem]
+    # Setups that keep a shape problem another orientation avoids never win, but the user should know what that costs.
+    flawed = [c for c in tried if len(c.findings) != fewest]
+    tried = [c for c in tried if len(c.findings) == fewest]
     if not tried:
         reasons = "; ".join(sorted({r for c in rejected for r in c["rejected_for"]})) or "the time budget ran out before a slice finished"
         raise UserError(f"No setup met the limits: {reasons}")
@@ -228,6 +231,8 @@ def optimize(model: Model, intended_use: str, budget: float, progress: Callable[
         "not_finished_in_time": sum(1 for c in candidates if not c.result and not c.problem),
         "needs_a_real_print_to_confirm": "that the part holds to the bed, supports come off cleanly and it is strong enough",
     }
+    if flawed and flawed[0].result.grams < best.result.grams:
+        out["lighter_but_fails_a_limit"] = {**report(flawed[0]), "fails": [f.as_dict() for f in flawed[0].findings], "note": "worth using if the user corrects the shape or accepts this"}
     if "default" in base:
         plain_check = {f.code for f in check.check(original, limits) if f.fix in SLICER}
         out["default_profile_as_loaded"] = {**base["default"].as_dict(), "fails": sorted(plain_check)}

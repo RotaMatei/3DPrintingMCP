@@ -18,8 +18,11 @@
 - Stage 5: smooth_model, split_model, add_connectors, make_fit_test. Each shows a preview first and changes nothing
   until the user confirms, tested for yes, no, decline, cancel and clients without forms on both protocols.
 
+- Stage 6: skills, plugin manifest, README. Full run in Claude Code 2.1.354 (`claude -p`, Sonnet) from
+  `examples/bracket.stl` to a 3MF. The OrcaSlicer 2.5.4 app opens that file without warnings once the printer is added.
+
 ## Next
-- Stage 6: skills, plugin packaging, README, full run in Claude Code.
+- Nothing planned.
 
 ## Open problems
 - The brief asks that optimize_print beats the default profile on the T-shape. The default profile prints the arms in
@@ -29,3 +32,5 @@
   are refused with an explanation, even if they would fit pushed to one side.
 - Snap-fits are offered for PLA, PETG, ABS, ASA and PC-ABS only. No sourced strain limit was found for other printed
   filaments, so the tool refuses them and suggests another joint.
+- Not tested: the forms in the interactive Claude Code window (a hook answered them), and the four on-request tools
+  inside Claude Code, which correctly blocks them when nobody can approve. They are tested through a real MCP client.

@@ -3,6 +3,7 @@
 import json
 import subprocess
 import zipfile
+from pathlib import Path
 
 import pytest
 import shapes
@@ -108,3 +109,13 @@ def test_the_slicers_own_reason_is_shown(stored, a1):
     apart = stored(shapes.to_mesh(shapes.block(10, 10, 10) + shapes.block(10, 10, 10, (0, 0, 30))))
     with pytest.raises(slicing.OrcaError, match="empty layers"):
         slicing.slice_model(apart, a1)
+
+
+def test_a_lighter_setup_with_a_shape_problem_is_offered_not_chosen(stored, a1):
+    """The bracket's 0.3 mm fin is only printable lying flat, which costs much more support."""
+    path, parts, _ = read(str(Path(__file__).parents[1] / "examples" / "bracket.stl"))
+    out = optimize(stored(parts[0].mesh), "", 90)
+    other = out["lighter_but_fails_a_limit"]
+    assert out["still_failing"] == [] and other["total_g"] < out["winner"]["total_g"]
+    assert [f["code"] for f in other["fails"]] == ["thin_wall"]
+    assert slicing.slice_model(store.get(other["model_id"]), a1, store.get(other["model_id"]).settings).grams == pytest.approx(other["total_g"], abs=0.01)

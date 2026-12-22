@@ -40,3 +40,9 @@
 - **Clip arms must lie along the layers.** add_connectors refuses clips when that orientation costs much more support, and
   optimize_print skips orientations that would stand the arms up.
 - **Smoothing moves points only along the surface normal.** Plain Taubin smoothing folded the surface next to holes.
+- **The MCP server is declared in `plugin.json`, not in `.mcp.json`.** A `.mcp.json` at the root would also be read as
+  project configuration when someone opens this repository, where the plugin variables are not set.
+- **The server starts with `uv run --project`, not `--directory`**, so relative paths such as `bracket.stl` mean the folder
+  the user works in.
+- **A lighter setup that keeps a shape problem is reported next to the winner.** The first full run showed why: a 0.3 mm
+  fin only passes lying flat, which made the winner twice as heavy as the setup most users would choose.

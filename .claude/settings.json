@@ -1,0 +1,10 @@
+{
+  "permissions": {
+    "ask": [
+      "mcp__plugin_print-prep_print-prep__smooth_model",
+      "mcp__plugin_print-prep_print-prep__split_model",
+      "mcp__plugin_print-prep_print-prep__add_connectors",
+      "mcp__plugin_print-prep_print-prep__make_fit_test"
+    ]
+  }
+}

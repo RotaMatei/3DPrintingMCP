@@ -1,0 +1,5 @@
+{
+  "name": "print-prep",
+  "owner": { "name": "RotaMatei" },
+  "plugins": [{ "name": "print-prep", "source": "./", "description": "Get 3D models ready for FDM printing with OrcaSlicer." }]
+}
