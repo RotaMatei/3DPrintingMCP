@@ -1,6 +1,6 @@
 ---
 name: multi-material
-description: Give parts of a 3D model different filaments or colours with the print-prep tools, check that the materials work together, and keep filament-change waste low. Use whenever the user wants two or more materials or colours in one print, such as rubber feet, a soft grip, TPU with PLA, soluble supports or a coloured logo, or asks whether two filaments go together.
+description: Give parts of one 3D model different filaments or colours, check that the materials work together, and keep filament-change waste low. Use for rubber feet, a soft grip, TPU with PLA, soluble supports or a coloured logo, or when the user asks whether two filaments go together.
 ---
 
 # Several materials in one print

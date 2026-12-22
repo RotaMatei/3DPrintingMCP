@@ -1,6 +1,6 @@
 ---
 name: prepare-print
-description: Get a 3D model (STL, OBJ, 3MF or STEP) ready to print on the user's printer with the print-prep tools - check it, repair it, find the setup with the least material, report time and grams, put several parts on one plate, export a 3MF for OrcaSlicer. Use whenever the user wants to print, slice, check, orient or fix a 3D model, or asks how long a print takes or how much filament it needs, even if they only name a file.
+description: Get a 3D model file (STL, OBJ, 3MF, STEP) or a designed part ready to print - check, repair, find the setup with the least filament, report time and grams, export a 3MF for OrcaSlicer. Use whenever the user wants to print, slice, check, orient or fix a model, or asks how long or how much filament a print takes.
 ---
 
 # Prepare a print
@@ -20,9 +20,8 @@ Take these steps in order. Skip one only if it was already done for this model.
 7. `export_print` with the winner's model_id, next to the original file, for example `bracket-print.3mf`. Ask before
    overwriting.
 
-For several models, do steps 2 to 6 for each, then `arrange_plate` with the winners, and export that one model_id. Look at
-the picture it returns. `edit_model` comes before materials and optimizing, because it drops the settings and renames
-the regions.
+Several models at once: the print-together skill. `edit_model` comes before materials and optimizing, because it drops the
+settings and renames the regions.
 
 The model_id changes when a step makes a new version. Always continue with the newest one.
 

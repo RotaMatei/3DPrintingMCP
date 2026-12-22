@@ -52,3 +52,11 @@
   runs CAD scripts would execute arbitrary code, which the brief rules out.
 - **OrcaSlicer arranges the plate**, because it knows the prime tower, brims and spacing. It moves what does not fit to
   further plates without an error, so more than one plate is refused here.
+- **Parts are designed from a list of features, not from CAD scripts.** The brief rules out tools that run arbitrary code.
+  Values are numbers or arithmetic, read by a small parser that knows no attributes, no indexing and only seven functions.
+- **`build123d` builds the shapes**, about 330 MB. CadQuery needs about 1 GB and `cadquery-ocp` alone 580 MB. It runs in
+  its own process with a time limit, because impossible shapes can crash or stall a CAD kernel.
+- **`design_part` and `revise_part` ask for no confirmation**, unlike `edit_model`. They make the user's own new part step by
+  step, and every version is kept.
+- **Six small skills instead of one long one**, so that only the one in use fills the conversation. A test keeps each below
+  3,200 characters and its description, which is always loaded, below 340.

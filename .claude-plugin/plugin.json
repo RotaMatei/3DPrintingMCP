@@ -1,7 +1,7 @@
 {
   "name": "print-prep",
-  "version": "0.2.0",
-  "description": "Get 3D models ready for FDM printing: check, repair, find the setup with the least material, assign filaments, export a 3MF for OrcaSlicer.",
+  "version": "0.3.0",
+  "description": "Design parts from measurements and get 3D models ready for FDM printing: check, repair, find the setup with the least material, assign filaments, export a 3MF for OrcaSlicer.",
   "mcpServers": {
     "print-prep": {
       "command": "uv",

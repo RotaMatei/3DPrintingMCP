@@ -14,7 +14,7 @@ from mcp.server.mcpserver.resolve import Elicit, Resolve
 from mcp_types import CallToolResult, TextContent, ToolAnnotations
 from pydantic import BaseModel, Field, create_model
 
-from . import check, connect, edit, geometry, load, materials, optimize, plate, preview, printer, render, repair, slicing, smooth, split, store
+from . import check, connect, design, edit, geometry, load, materials, optimize, plate, preview, printer, render, repair, slicing, smooth, split, store
 from .store import Model, Part, UserError
 
 server = MCPServer(
@@ -22,6 +22,7 @@ server = MCPServer(
     instructions=(
         "Prepares 3D models for FDM printing with OrcaSlicer. Usual order: set_printer, load_model, inspect_model, "
         "render_model, check_printability, assign_materials if asked, optimize_print, export_print. "
+        "To make a new part from measurements, use design_part, then revise_part for changes. "
         "To print several models together, use arrange_plate after optimizing each. "
         "edit_model, smooth_model, split_model, add_connectors and make_fit_test change the shape: suggest them when useful, but call "
         "them only when the user asks. "
@@ -151,6 +152,18 @@ def set_printer(
     return {"status": "saved", **printer.describe(printer.choose(maker, name, nozzle, filament_slots))}
 
 
+def _target(path: str, overwrite: bool, ending: str) -> Path:
+    """Where to write a file, checked before the work starts."""
+    target = Path(path).expanduser().resolve()
+    if target.suffix.lower() != ending:
+        raise UserError(f"path must end in {ending}")
+    if not target.parent.is_dir():
+        raise UserError(f"Folder not found: {target.parent}")
+    if target.exists() and not overwrite:
+        raise UserError(f"{target} already exists. Ask the user before calling again with overwrite=true, or use another name.")
+    return target
+
+
 # --- look at a model -----------------------------------------------------------
 
 
@@ -232,6 +245,65 @@ def repair_model(model_id: str) -> dict[str, Any]:
     parts = [Part(p.name, mesh, p.slot) for p, mesh, _ in fixed]
     new = store.save(Model(parts, old.model_id, "repair", old.materials, old.settings, old.notes), model_id)
     return {"model_id": new.model_id, "repaired_from": model_id, "parts": {p.name: report for p, _, report in fixed}}
+
+
+# --- design a part ---------------------------------------------------------------
+
+
+def _designed(model: Model, report: dict) -> CallToolResult:
+    limits = printer.rules(store.load_printer())
+    problems = [f.as_dict() for f in check.check(model, limits, check.Setup(True), layers=False) if f.fix == "geometry"]
+    return _reply(report | {"too_thin_or_too_large_to_print": problems[:10]}, render.render(model, ["iso", "iso_below", "front", "right"]))
+
+
+@server.tool(annotations=STEP)
+def design_part(
+    name: Annotated[str, Field(pattern=r"^[A-Za-z][A-Za-z0-9 _-]{0,39}$")],
+    parameters: Annotated[list[design.Parameter], Field(min_length=1, max_length=60)],
+    features: Annotated[list[design.AnyFeature], Field(min_length=1, max_length=100)],
+) -> CallToolResult:
+    """Make a new part with exact measurements, only when the user wants one designed. Returns a model_id and a picture.
+
+    parameters name every measurement; mark what the user did not say as assumed, with the reason. features are built
+    in order: the first adds material, later ones add, cut, drill, round or hollow. Refer to parameters by name instead
+    of repeating numbers. x is right, y is back, z is up, and z = 0 is the bed. All features must end up as one solid;
+    make a separate part for each piece. `clearance` is predefined: the gap per side for parts that fit together.
+    Look at the picture before showing it, and tell the user every assumed value.
+    """
+    model, report = design.build(name, [p.model_dump() for p in parameters], [f.model_dump() for f in features], store.load_printer())
+    return _designed(model, report)
+
+
+@server.tool(annotations=STEP)
+def revise_part(
+    model_id: str,
+    parameters: Annotated[list[design.Parameter], Field(max_length=60)] | None = None,
+    features: Annotated[list[design.AnyFeature], Field(max_length=100)] | None = None,
+    remove: list[str] | None = None,
+) -> CallToolResult:
+    """Change a part made with design_part and rebuild it as a new model_id. The old one is kept.
+
+    Give only what changes: parameters by name; features by id, where a known id replaces that feature in place and a
+    new id is added at the end; remove lists feature ids to drop. With model_id alone, returns the current parameters
+    and features.
+    """
+    old = shape(model_id)
+    if not (parameters or features or remove):
+        return _reply({"model_id": model_id, **design.of(old)})
+    given = [p.model_dump() for p in parameters or []], [f.model_dump() for f in features or []]
+    return _designed(*design.revise(old, *given, remove or [], store.load_printer()))
+
+
+@server.tool(annotations=STEP)
+def export_step(model_id: str, path: str, overwrite: bool = False) -> dict[str, Any]:
+    """Save a part made with design_part as a STEP file, to open or change it in a CAD program.
+
+    For printing use export_print instead. path must end in .step. An existing file is kept unless overwrite is true,
+    which needs the user's agreement.
+    """
+    target = _target(path, overwrite, ".step")
+    target.write_bytes(design.step(shape(model_id)))
+    return {"file": str(target), "model_id": model_id}
 
 
 # --- materials -----------------------------------------------------------------
@@ -355,13 +427,7 @@ def export_print(model_id: str, path: str, overwrite: bool = False) -> dict[str,
     user's agreement.
     """
     model, active = store.get(model_id), printer.current()
-    target = Path(path).expanduser().resolve()
-    if target.suffix.lower() != ".3mf":
-        raise UserError("path must end in .3mf")
-    if not target.parent.is_dir():
-        raise UserError(f"Folder not found: {target.parent}")
-    if target.exists() and not overwrite:
-        raise UserError(f"{target} already exists. Ask the user before calling again with overwrite=true, or use another name.")
+    target = _target(path, overwrite, ".3mf")
     result = slicing.slice_model(model, active, model.settings)
     shutil.copyfile(result.project, target)
     return {

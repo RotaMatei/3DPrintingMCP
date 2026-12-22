@@ -3,7 +3,8 @@ This is a public repo that is meant to sit in my resume over MCP, skills and too
 
 ## print-prep
 
-A Claude Code plugin: a local MCP server and three skills. You give Claude a 3D model and say what you want. It checks and
+A Claude Code plugin: a local MCP server and six small skills. You describe a part or give Claude a 3D model and say
+what you want. It designs the part from your measurements, checks and
 repairs the model, finds the setup that uses the least filament and still passes the printability limits, gives each part
 its material, and writes a 3MF that opens in OrcaSlicer ready to print.
 
@@ -44,6 +45,23 @@ In OrcaSlicer, add your printer once in its setup wizard. Without it, the app st
 Get bracket.stl ready to print. The rubber feet should be TPU.
 ```
 
+No file yet? Describe the part, correct it, then print it:
+
+```
+Design a wall hook for my headphones. The headband is 38 mm wide and it should be held by two 4 mm screws.
+```
+
+```
+Make the hook part 10 mm wider.
+```
+
+```
+Good. Get it ready to print, and give me a STEP file too.
+```
+
+Claude names every measurement, tells you which ones it assumed, and rebuilds the part when one changes. It can only use
+shapes the server knows, never a script.
+
 The first time, a form asks for your printer. `examples/bracket.stl` is the model of the example below.
 
 Several files, or the pieces of a split model, can print together:
@@ -79,10 +97,24 @@ Cuts and joints change your design, so you start them yourself:
 Claude found the fin, matched "rubber feet" to four regions, warned that TPU may jam in a filament changer and may not
 bond to PLA, and offered both files.
 
+## Skills
+
+Claude reads a skill only when it needs it, so each covers one job and stays short:
+
+| Skill | When |
+|---|---|
+| `design-part` | You describe something that does not exist yet |
+| `revise-part` | You correct a designed part |
+| `prepare-print` | A model has to become a print |
+| `multi-material` | Parts of it get their own filament or colour |
+| `print-together` | Several parts go on one plate |
+| `split-and-join` | Only when you type it: cuts and joints |
+
 ## Tools
 
 | Tool | What it does |
 |---|---|
+| `design_part`, `revise_part`, `export_step` | Builds a part from named measurements, changes it, saves it for CAD programs |
 | `set_printer` | Chooses the OrcaSlicer profile, with a form for what you did not say |
 | `load_model`, `inspect_model`, `render_model` | Reads the file, measures it, draws it |
 | `check_printability`, `repair_model` | Lists what would fail, with numbers and limits. Closes broken meshes |
@@ -127,7 +159,10 @@ bond. Clearances use a default of 0.2 mm per side until you print `make_fit_test
 - Snap-fits are offered for PLA, PETG, ABS, ASA and PC-ABS only. No sourced strain limit was found for other filaments.
 - With two filaments, the prime tower needs room next to the part. Parts within about 70 mm of the bed size are refused.
 - `edit_model` makes four fixed changes: thicken an even wall, remove a feature, resize a hole between flat faces, scale.
-  New features need a CAD program or a CAD library that Claude writes code for. Export STEP or STL from there.
+  Models that `design_part` made can change in any way with `revise_part`.
+- `design_part` knows boxes, cylinders, cones, outlines pulled or turned, holes, rounded and bevelled edges, and hollow
+  parts. It has no text, threads, free curves or sweeps.
+- The Python packages take about 670 MB, half of it for the CAD kernel.
 - A plate holds what fits on one bed. More than that is refused.
 - Self-intersections inside one shell are reported, not repaired.
 - OrcaSlicer profiles are read from the format of version 2.5. A later version may change it, and is then refused with a

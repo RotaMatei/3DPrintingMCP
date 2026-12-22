@@ -28,6 +28,9 @@
 
 - 0.2.0: STEP files, `edit_model` (thicken, remove, resize_hole, scale) and `arrange_plate`.
 
+- 0.3.0: `design_part`, `revise_part`, `export_step`, and the skills design-part, revise-part and print-together. A
+  three-turn run in Claude Code (design a hook, change it, print it) read one skill per turn at most.
+
 ## Next
 - Nothing planned.
 
