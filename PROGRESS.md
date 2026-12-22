@@ -10,8 +10,13 @@
 - Stage 2: set_printer, load_model, inspect_model, render_model, check_printability, repair_model, tested through
   a real MCP client on protocol 2026-07-28 and on the older handshake.
 
+- Stage 3: slice_and_estimate, optimize_print, export_print. Exported projects reopen in OrcaSlicer's command line with
+  the same settings and grams.
+
 ## Next
-- Stage 3: slice_and_estimate, optimize_print, export_print.
+- Stage 4: assign_materials.
 
 ## Open problems
-- None.
+- The brief asks that optimize_print beats the default profile on the T-shape. The default profile prints the arms in
+  mid-air (3.34 g on a Bambu Lab A1), so it cannot be beaten by a printable setup (3.36 g). Compared with the default
+  plus the supports it needs, the saving is 1.72 g (34 %). Both numbers are reported.

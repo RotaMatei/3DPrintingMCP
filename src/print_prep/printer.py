@@ -114,7 +114,6 @@ def rules(printer: dict | None, process: dict | None = None) -> Rules:
     return Rules(
         line_width=_number(process.get("outer_wall_line_width"), nozzle, _number(process.get("line_width"), nozzle, nozzle)),
         layer_height=_number(process.get("layer_height"), 1, 0.2),
-        overhang_deg=90 - _number(process.get("support_threshold_angle"), 1, 90 - LIMITS["overhang_angle_deg"]["value"]),
         bridge=_number(process.get("max_bridge_length"), 1, LIMITS["bridge_length_mm"]["value"]),
         bed=[tuple(map(float, p.split("x"))) for p in machine["printable_area"]],
         height=float(machine["printable_height"]),

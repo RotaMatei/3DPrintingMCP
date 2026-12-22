@@ -175,18 +175,19 @@ def _stability(solid, mesh, rules: Rules, setup: Setup) -> list[Finding]:
     return out
 
 
-def fits_bed(mesh, rules: Rules) -> bool:
+def bed_angle(mesh, rules: Rules) -> int | None:
+    """Turn about z, in degrees, at which the part fits the bed; None when none does."""
     if rules.bed is None:
-        return True
+        return 0
     hull = shapely.MultiPoint(mesh.vertices[:, :2]).convex_hull
     bed = Polygon(rules.bed).buffer(1e-6)
     middle = bed.envelope.centroid
-    for angle in range(0, 180, 15):
-        turned = affinity.rotate(hull, angle)
+    for angle in (0, 90, *range(15, 180, 15)):
+        turned = affinity.rotate(hull, angle, origin=(0, 0))
         box = turned.envelope.centroid
         if bed.contains(affinity.translate(turned, middle.x - box.x, middle.y - box.y)):
-            return True
-    return False
+            return angle
+    return None
 
 
 def _thin(model: Model, mesh, rules: Rules) -> list[Finding]:
@@ -245,7 +246,7 @@ def check(model: Model, rules: Rules, setup: Setup | None = None, layers: bool =
     height = float(mesh.extents[2])
     if rules.height is not None and height > rules.height:
         out.append(Finding("exceeds_build_volume", "error", "Taller than the printer can print.", height, rules.height, "mm", _r(mesh.bounds.mean(0)), "geometry"))
-    if not fits_bed(mesh, rules):
+    if bed_angle(mesh, rules) is None:
         size = float(np.ptp(np.array(rules.bed), axis=0).max())
         out.append(Finding("exceeds_build_volume", "error", "Does not fit the bed at any rotation.", float(mesh.extents[:2].max()), size, "mm", _r(mesh.bounds.mean(0)), "geometry"))
     return sorted(out, key=lambda f: SEVERITY[f.severity])

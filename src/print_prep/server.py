@@ -1,15 +1,18 @@
 """The MCP server: tool definitions only, the work happens in the other modules."""
 
+import shutil
+from pathlib import Path
 from typing import Annotated, Any, Literal
 
+import anyio
 from mcp.server.elicitation import AcceptedElicitation, ElicitationResult
 from mcp.server.mcpserver import Context, Image, MCPServer
 from mcp.server.mcpserver.resolve import Elicit, Resolve
 from mcp_types import ToolAnnotations
 from pydantic import BaseModel, Field, create_model
 
-from . import check, geometry, load, printer, render, repair, store
-from .store import Model, Part
+from . import check, geometry, load, optimize, printer, render, repair, slicing, store
+from .store import Model, Part, UserError
 
 server = MCPServer(
     "print-prep",
@@ -103,7 +106,7 @@ def set_printer(
     nozzle: str = "",
     filament_slots: int = 0,
     change: bool = False,
-) -> dict:
+) -> dict[str, Any]:
     """Choose the printer whose OrcaSlicer profile every other tool uses.
 
     Call with no arguments to use the saved printer, or to ask the user when none is saved. Pass only what the user
@@ -138,7 +141,7 @@ def set_printer(
 
 
 @server.tool(annotations=STEP)
-def load_model(path: str, unit: Literal["", "mm", "cm", "m", "inch"] = "") -> dict:
+def load_model(path: str, unit: Literal["", "mm", "cm", "m", "inch"] = "") -> dict[str, Any]:
     """Load an STL, OBJ or 3MF file and get its model_id and size.
 
     STL and OBJ store no unit, so millimetres are assumed. If unit_warnings is not empty, confirm the size with the
@@ -148,7 +151,7 @@ def load_model(path: str, unit: Literal["", "mm", "cm", "m", "inch"] = "") -> di
 
 
 @server.tool(annotations=READ)
-def inspect_model(model_id: str) -> dict:
+def inspect_model(model_id: str) -> dict[str, Any]:
     """Describe a shape in numbers: size, volume, bodies, symmetry, holes, flat faces and wall thickness.
 
     Regions have ids such as hole-1, flat-3 or protrusion-2 (a solid piece that sticks out, like a foot or a boss).
@@ -186,7 +189,7 @@ def render_model(
 
 
 @server.tool(annotations=READ)
-def check_printability(model_id: str, supports: bool = False, brim_mm: Annotated[float, Field(ge=0, le=30)] = 0) -> dict:
+def check_printability(model_id: str, supports: bool = False, brim_mm: Annotated[float, Field(ge=0, le=30)] = 0) -> dict[str, Any]:
     """List what would make this model fail as it stands now, worst first, with measured values and limits.
 
     supports and brim_mm check it as if the slicer added them. `fix` says what removes a finding; repair and geometry
@@ -205,7 +208,7 @@ def check_printability(model_id: str, supports: bool = False, brim_mm: Annotated
 
 
 @server.tool(annotations=STEP)
-def repair_model(model_id: str) -> dict:
+def repair_model(model_id: str) -> dict[str, Any]:
     """Fix open edges, flipped normals, duplicate faces and overlapping shells. Returns a new model_id.
 
     Reports how much the volume and size changed. Tell the user when `closed` is false or intersections are left.
@@ -215,6 +218,90 @@ def repair_model(model_id: str) -> dict:
     parts = [Part(p.name, mesh, p.slot) for p, mesh, _ in fixed]
     new = store.save(Model(parts, old.model_id, "repair", old.materials, old.settings, old.notes), model_id)
     return {"model_id": new.model_id, "repaired_from": model_id, "parts": {p.name: report for p, _, report in fixed}}
+
+
+# --- slice ---------------------------------------------------------------------
+
+UNVERIFIED = "bed adhesion, support removal, fit and strength; time and grams are the slicer's estimate"
+
+
+def _setup_of(model: Model) -> check.Setup:
+    s = model.settings
+    return check.Setup(s.get("enable_support") == "1", float(s.get("brim_width", 0)) if s.get("brim_type") == "outer_only" else 0)
+
+
+def _slicer_warnings(model: Model) -> list[dict]:
+    found = check.check(model, printer.rules(store.load_printer()), _setup_of(model))
+    return [f.as_dict() for f in found[:10]]
+
+
+@server.tool(annotations=STEP)
+def slice_and_estimate(model_id: str) -> dict[str, Any]:
+    """Slice with the active printer profile and return time and grams, split by purpose and by filament.
+
+    Uses the settings optimize_print stored with this model_id, or the plain default profile when there are none.
+    Always take print time and grams from here or from optimize_print, never from a guess.
+    """
+    model, active = store.get(model_id), printer.current()
+    result = slicing.slice_model(model, active, model.settings)
+    return {
+        "model_id": model_id,
+        **result.as_dict(),
+        "profile": f"{active['machine']} / {active['process']}",
+        "changed_settings": model.settings or "none: plain default profile",
+        "slicer": result.slicer,
+        "findings_with_these_settings": _slicer_warnings(model),
+        "needs_a_real_print_to_confirm": UNVERIFIED,
+    }
+
+
+@server.tool(annotations=STEP)
+def optimize_print(
+    model_id: str,
+    ctx: Context,
+    intended_use: Literal["", "decorative", "functional", "load-bearing"] = "",
+    time_budget_s: Annotated[float, Field(ge=10, le=900)] = 120,
+) -> dict[str, Any]:
+    """Find the setup that uses the least filament and still meets the printability limits.
+
+    Slices several orientations, support types, brims, walls and infills, and stores the winner and runner-up as new
+    model_ids with their settings. Leave intended_use empty if the user has not said it: functional is then assumed,
+    and you should tell them. Call the result the lowest of the candidates tried, not optimal.
+    """
+
+    def progress(done: float, total: float, message: str) -> None:
+        anyio.from_thread.run(ctx.report_progress, done, total, message)
+
+    return optimize.optimize(store.get(model_id), intended_use, time_budget_s, progress)
+
+
+@server.tool(annotations=STEP)
+def export_print(model_id: str, path: str, overwrite: bool = False) -> dict[str, Any]:
+    """Write a 3MF with orientation, materials and settings that opens in OrcaSlicer ready to print.
+
+    path is where to write it, ending in .3mf. An existing file is kept unless overwrite is true, which needs the
+    user's agreement.
+    """
+    model, active = store.get(model_id), printer.current()
+    target = Path(path).expanduser().resolve()
+    if target.suffix.lower() != ".3mf":
+        raise UserError("path must end in .3mf")
+    if not target.parent.is_dir():
+        raise UserError(f"Folder not found: {target.parent}")
+    if target.exists() and not overwrite:
+        raise UserError(f"{target} already exists. Ask the user before calling again with overwrite=true, or use another name.")
+    result = slicing.slice_model(model, active, model.settings)
+    shutil.copyfile(result.project, target)
+    return {
+        "file": str(target),
+        "model_id": model_id,
+        **result.as_dict(),
+        "profile": f"{active['machine']} / {active['process']}",
+        "settings": model.settings or "plain default profile",
+        "slicer": result.slicer,
+        "findings_with_these_settings": _slicer_warnings(model),
+        "needs_a_real_print_to_confirm": UNVERIFIED,
+    }
 
 
 def main() -> None:

@@ -153,7 +153,7 @@ def _protrusions(mesh: trimesh.Trimesh, body: np.ndarray, flats: list[Region]) -
     return found
 
 
-def _regions(mesh: trimesh.Trimesh) -> list[Region]:
+def _regions(mesh: trimesh.Trimesh, volumes: bool = True) -> list[Region]:
     labels = _segment(mesh)
     order = np.argsort(labels, kind="stable")
     groups = np.split(order, np.flatnonzero(np.diff(labels[order])) + 1)
@@ -177,7 +177,7 @@ def _regions(mesh: trimesh.Trimesh) -> list[Region]:
         out.append(Region("", kind, faces, info | fit))
     out.sort(key=lambda r: (-round(r.info["area"], 1), *r.info["centre"]))
     flats, bodies = [r for r in out if r.kind == "flat"], mesh_bodies(mesh)
-    if is_solid(mesh):
+    if volumes and is_solid(mesh):
         pieces = [p for body in bodies[:20] for p in _protrusions(mesh, body, flats)]
         out += sorted(pieces, key=lambda f: (-round(f.info["volume"], 1), *f.info["centre"]))[:MAX_REGIONS]
     if len(bodies) > 1:
@@ -203,6 +203,8 @@ def _cached_regions(model_id: str, stamp: tuple) -> list[Region]:
 
 def regions(model: Model) -> list[Region]:
     """Named regions. Ids are fixed for a given model_id."""
+    if not model.model_id:  # a candidate that is not stored: only the surface is needed
+        return _regions(model.merged(), volumes=False)
     return _cached_regions(model.model_id, store.stamp(model.model_id))
 
 

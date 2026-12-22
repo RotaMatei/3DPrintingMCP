@@ -106,3 +106,29 @@ async def test_bad_files_are_refused(tmp_path):
             assert result.is_error and "Traceback" not in result.content[0].text, path
         result = await client.call_tool("inspect_model", {"model_id": "../../printer"})
         assert result.is_error and "Unknown model_id" in result.content[0].text
+
+
+async def test_optimize_and_export(tmp_path):
+    shapes.t_shape().export(tmp_path / "t.stl")
+    steps = []
+
+    async def progress(done, total, message):
+        steps.append((done, total))
+
+    async with Client(server) as client:
+        result = await client.call_tool("slice_and_estimate", {"model_id": "t-1"})
+        assert result.is_error
+        loaded = await call(client, "load_model", path=str(tmp_path / "t.stl"))
+        result = await client.call_tool("optimize_print", {"model_id": loaded["model_id"]})
+        assert result.is_error and "set_printer" in result.content[0].text
+        await call(client, "set_printer", model="Bambu Lab A1", nozzle="0.4", filament_slots=4)
+        plain = await call(client, "slice_and_estimate", model_id=loaded["model_id"])
+        assert plain["findings_with_these_settings"][0]["code"] == "overhang" and "OrcaSlicer 2." in plain["slicer"]
+        result = await client.call_tool("optimize_print", {"model_id": loaded["model_id"]}, progress_callback=progress)
+        best = result.structured_content["winner"]
+        assert steps and steps[-1][0] == steps[-1][1]
+        target = str(tmp_path / "out.3mf")
+        done = await call(client, "export_print", model_id=best["model_id"], path=target)
+        assert done["total_g"] == best["total_g"] and done["findings_with_these_settings"] == []
+        result = await client.call_tool("export_print", {"model_id": best["model_id"], "path": target})
+        assert result.is_error and "already exists" in result.content[0].text

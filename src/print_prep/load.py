@@ -8,7 +8,7 @@ import numpy as np
 import trimesh
 
 from . import store
-from .check import Rules, fits_bed
+from .check import Rules, bed_angle
 from .store import Model, Part, UserError
 
 MAX_FILE = 200 * 2**20
@@ -82,7 +82,7 @@ def _unit_doubts(size: np.ndarray, mesh: trimesh.Trimesh, rules: Rules) -> list[
         out.append(f"Only {largest:.3g} mm across: if that is too small, the file may be in inches ({largest * 25.4:.0f} mm at 25.4x).")
     if largest > 1000:
         out.append(f"{largest:.0f} mm across: the file may be scaled up 1000x ({largest / 1000:.3g} mm) or 25.4x ({largest / 25.4:.0f} mm).")
-    elif not fits_bed(mesh, rules) or (rules.height and size[2] > rules.height):
+    elif bed_angle(mesh, rules) is None or (rules.height and size[2] > rules.height):
         out.append(f"Larger than the printer's build volume. If the size is wrong, 25.4x too large would mean {largest / 25.4:.1f} mm; if it is right, split_model can cut it.")
     return out
 

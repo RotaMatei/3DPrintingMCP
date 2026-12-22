@@ -19,3 +19,9 @@
   such as "feet" map to ids, and let assign_materials cut them off cleanly.
 - **Self-intersections inside one shell are reported, not fixed.** Overlapping shells are merged. Rebuilding a single
   tangled shell needs remeshing, which would round off sharp edges.
+- **Savings are measured against the default profile with the supports the part needs**, and also shown against the bare
+  default. Most default profiles leave supports off, so the bare default can look cheap by printing in mid-air.
+- **The overhang limit is one fixed value (60 degrees from vertical)**, not each vendor's support threshold. Vendors
+  range from 20 to 40 degrees, and the optimizer may only lower a threshold down to the limit.
+- **Changed print settings are recorded in the exported 3MF** (`different_settings_to_system`). OrcaSlicer's command line
+  leaves that field empty, and the app could then fall back to the system preset when it opens the file.
