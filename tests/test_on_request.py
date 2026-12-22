@@ -190,6 +190,14 @@ def test_clips_are_printed_along_their_layers(halves, a1):
     assert np.ptp(along) == pytest.approx(np.ptp(piece.merged().vertices[:, 0]), abs=0.01)
 
 
+def test_pins_are_printed_lying_down(halves, a1):
+    _, _, _, models = join(halves(), a1, "pins", diameter=3)
+    pins = store.save(models[2][1], "pins")
+    got = optimize(pins, "", 60)
+    for setup in filter(None, (got["winner"], got["runner_up"])):
+        assert store.get(setup["model_id"]).merged().extents[2] <= 3
+
+
 # --- fit test
 
 

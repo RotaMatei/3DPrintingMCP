@@ -151,10 +151,10 @@ def optimize(model: Model, intended_use: str, budget: float, progress: Callable[
     fits = [(m, n) for m, n in options if m.merged().extents[2] <= limits.height and check.bed_angle(m.merged(), limits) is not None]
     if not fits:
         raise UserError("The model does not fit this printer in any stable orientation. split_model can cut it, if the user wants that.")
-    if "clip_axis" in model.notes:  # snap-fit arms must lie along the layers, or they break between them
+    if "clip_axis" in model.notes:  # snap-fit arms and pins must lie along the layers, or they break between them
         fits = [o for o in fits if lies_flat(o[0].notes["clip_axis"])]
         if not fits:
-            raise UserError("No orientation that fits the printer lays the snap-fit arms along the layers. Use another joint.")
+            raise UserError("No orientation that fits the printer lays the snap-fit arms or pins along the layers. Use another joint.")
     ranked = sorted(fits, key=lambda o: quick_score(o[0], limits))
     chosen = ranked[:KEEP_ORIENTATIONS]
     if fits[0][1] == "as loaded" and all(n != "as loaded" for _, n in chosen):
@@ -196,6 +196,8 @@ def optimize(model: Model, intended_use: str, budget: float, progress: Callable[
                 if isinstance(target, Candidate):
                     if target.setup.supports and result.support == 0:
                         target.problem = "the slicer generated no supports although the check requires them"
+                    elif target.setup.brim and not result.has_brim:  # supports can take its place around small feet
+                        target.problem = "the slicer generated no brim although the check requires it"
                     else:
                         target.result = result
                 else:

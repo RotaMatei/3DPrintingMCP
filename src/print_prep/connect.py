@@ -365,7 +365,7 @@ def connect(a: Model, b: Model, printer: dict, rules: Rules, kind: str, permanen
     if loose:
         # Laid out for printing: each on its flat side, next to each other.
         flat = [p.translate((-p.bounding_box()[0], -p.bounding_box()[1], 0)).rotate((90, 0, 0)).translate((i * 2 * details["pin_diameter_mm"], 0, 0)) for i, p in enumerate(loose)]
-        out.append(("pins", Model([Part(f"pin-{i}", to_mesh(p), a.parts[0].slot) for i, p in enumerate(flat, 1)], a.model_id, "add_connectors", {a.parts[0].slot: preset})))
+        out.append(("pins", Model([Part(f"pin-{i}", to_mesh(p), a.parts[0].slot) for i, p in enumerate(flat, 1)], a.model_id, "add_connectors", {a.parts[0].slot: preset}, notes={"clip_axis": [0, 1, 0]})))
     report = {
         "joint": kind, "chosen_because": why, **details,
         "clearance_mm_per_side": gap,

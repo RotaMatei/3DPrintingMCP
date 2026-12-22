@@ -43,7 +43,8 @@ class Sliced:
     seconds: float
     grams: float
     support: float
-    brim: float
+    brim: float  # with the skirt
+    has_brim: bool
     waste: float
     start_purge: float
     filaments: list[dict]
@@ -219,6 +220,7 @@ def _read(folder: Path, model: Model, names: list[str]) -> Sliced:
         grams=total["weight"],
         support=sum(f["support"]["weight"] for f in total["filaments"]),
         brim=brim,
+        has_brim="Brim" in features,
         waste=sum(f["prime_tower"]["weight"] + f["flush"]["weight"] for f in total["filaments"]),
         start_purge=features.get("Custom", {}).get("weight", 0),
         filaments=filaments,

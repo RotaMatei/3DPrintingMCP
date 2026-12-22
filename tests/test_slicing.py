@@ -39,6 +39,17 @@ def test_supports_and_brim_are_counted_apart(stored, a1):
     assert got.filaments[0]["brim_g"] == pytest.approx(got.brim, abs=0.01)
 
 
+def test_a_brim_the_slicer_skips_does_not_count(stored, a1):
+    """Supports around the feet of this L leave no room for the brim that should stop it tipping over."""
+    feet = shapes.block(8, 8, 4, (5.5, -15.5, 0)) + shapes.block(8, 8, 4, (5.5, 15.5, 0))
+    model = stored(shapes.to_mesh(feet + shapes.block(25, 45, 5, (0, 0, 4)) + shapes.block(25, 5, 40, (0, 20, 9))))
+    got = optimize(model, "", 120)
+    assert any("no brim" in reason for r in got["rejected"] for reason in r["rejected_for"])
+    for setup in filter(None, (got["winner"], got["runner_up"])):
+        saved = store.get(setup["model_id"])
+        assert not setup["brim_mm"] or slicing.slice_model(saved, a1, saved.settings).has_brim
+
+
 def test_repeated_slices_come_from_the_cache(stored, a1, monkeypatch):
     model = stored(shapes.cube())
     first = slicing.slice_model(model, a1)
