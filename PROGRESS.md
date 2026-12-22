@@ -21,6 +21,11 @@
 - Stage 6: skills, plugin manifest, README. Full run in Claude Code 2.1.354 (`claude -p`, Sonnet) from
   `examples/bracket.stl` to a 3MF. The OrcaSlicer 2.5.4 app opens that file without warnings once the printer is added.
 
+- 0.1.1, after the first use in the Claude Code window (Bambu Lab P2S): the printer form, `split_model` and
+  `add_connectors` worked. A declined form changed nothing, an accepted one applied the cut. Two faults found there are
+  fixed: pins could be printed upright, and a brim the slicer skipped still counted.
+- `examples/` holds the exported files: the whole bracket, and the bracket cut at x = 10 with two halves and pins.
+
 ## Next
 - Nothing planned.
 
@@ -32,5 +37,5 @@
   are refused with an explanation, even if they would fit pushed to one side.
 - Snap-fits are offered for PLA, PETG, ABS, ASA and PC-ABS only. No sourced strain limit was found for other printed
   filaments, so the tool refuses them and suggests another joint.
-- Not tested: the forms in the interactive Claude Code window (a hook answered them), and the four on-request tools
-  inside Claude Code, which correctly blocks them when nobody can approve. They are tested through a real MCP client.
+- Not tested inside Claude Code: `smooth_model` and `make_fit_test`. They use the same preview and form as the two tools
+  that were, and are tested through a real MCP client.
