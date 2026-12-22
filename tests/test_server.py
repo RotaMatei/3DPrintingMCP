@@ -150,7 +150,7 @@ def model_files(home):
 async def test_on_request_tools_say_so():
     async with Client(server) as client:
         tools = {t.name: t for t in (await client.list_tools()).tools}
-    for name in ("smooth_model", "split_model", "add_connectors", "make_fit_test"):
+    for name in ("edit_model", "smooth_model", "split_model", "add_connectors", "make_fit_test"):
         assert tools[name].description.startswith("Only when the user asks")
         assert tools[name].meta["anthropic/requiresUserInteraction"] is True
 
@@ -172,6 +172,7 @@ async def test_nothing_changes_without_a_yes(tmp_path, home, mode, answer):
         for name, args in {
             "split_model": {"model_id": t, "how": "plane", "normal": [0, 0, 1], "at": 30},
             "smooth_model": {"model_id": t, "keep_sharp": False},
+            "edit_model": {"model_id": t, "action": "scale", "value": 1.2},
             "make_fit_test": {},
         }.items():
             result = await client.call_tool(name, args)
@@ -186,7 +187,7 @@ async def test_nothing_changes_without_a_yes(tmp_path, home, mode, answer):
         assert (saved["status"] == "saved") == (answer == "yes")
         assert ((await call(client, "set_printer"))["measured_clearance_mm"] == 0.25) == (answer == "yes")
         assert (model_files(home) == before) == (answer != "yes")
-        assert len(asked) == (0 if answer == "no form" else 4)
+        assert len(asked) == (0 if answer == "no form" else 5)
         result = await client.call_tool("smooth_model", {"preview_id": shown["split_model"]})
         assert result.is_error and "Unknown preview_id" in result.content[0].text
 
@@ -213,3 +214,20 @@ async def test_split_then_connect(tmp_path, home):
         done = await call(client, "add_connectors", preview_id=shown["preview_id"])
         assert len(done["model_ids"]) == 3 and done["hole_diameter_mm"] == 5.4
         assert (await call(client, "slice_and_estimate", model_id=done["model_ids"][2]))["total_g"] > 0
+
+
+async def test_plate_from_optimized_pieces(tmp_path):
+    async with Client(server) as client:
+        t = await ready(client, tmp_path)
+        best = (await call(client, "optimize_print", model_id=t))["winner"]["model_id"]
+        result = await client.call_tool("arrange_plate", {"model_ids": [best, best, t]})
+        got = result.structured_content
+        assert not result.is_error and result.content[1].mime_type == "image/png" and got["not_optimized"] == [t]
+        assert {f["model"] for f in got["findings_with_these_settings"]} == {t}  # only the one without supports
+        done = await call(client, "export_print", model_id=got["model_id"], path=str(tmp_path / "all.3mf"))
+        assert done["total_g"] == got["total_g"] and (tmp_path / "all.3mf").is_file()
+        for tool, args in {"optimize_print": {}, "assign_materials": {"assignments": [{"material": "PLA", "region": "body-1"}]}, "check_printability": {}, "split_model": {"how": "fit_printer"}}.items():
+            result = await client.call_tool(tool, {"model_id": got["model_id"], **args})
+            assert result.is_error and "is a plate" in result.content[0].text
+        result = await client.call_tool("arrange_plate", {"model_ids": [got["model_id"], t]})
+        assert result.is_error and "already a plate" in result.content[0].text

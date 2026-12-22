@@ -18,6 +18,7 @@ from .check import bed_angle
 from .orca import OrcaError, find_orca
 from .printer import profiles, rules
 from .profiles import write_preset
+from .plate import is_plate, pieces
 from .store import Model, UserError
 
 CORE = "http://schemas.microsoft.com/3dmanufacturing/core/2015/02"
@@ -75,8 +76,37 @@ def _mesh_xml(number: int, mesh) -> str:
 
 
 def _write_project(model: Model, printer: dict, path: Path) -> None:
-    """A 3MF with one object whose parts carry their filament slot, placed on the bed."""
-    limits, whole = rules(printer), model.merged()
+    """A 3MF with one object per model, placed on the bed. Parts carry their filament slot, objects on a plate their settings."""
+    limits, objects, items, configs, number = rules(printer), "", "", "", 1
+    for piece in pieces(model):
+        place = _placement(piece, limits, printer)
+        inner = range(number, number + len(piece.parts))
+        top, number = inner.stop, inner.stop + 1
+        objects += "".join(_mesh_xml(i, p.mesh) for i, p in zip(inner, piece.parts))
+        components = "".join(f'<component objectid="{i}"/>' for i in inner)
+        objects += f'<object id="{top}" type="model"><components>{components}</components></object>'
+        items += f'<item objectid="{top}" transform="{place}" printable="1"/>'
+        own = piece.settings if is_plate(model) else {}
+        configs += (
+            f'<object id="{top}"><metadata key="name" value={quoteattr(piece.model_id)}/><metadata key="extruder" value="{piece.parts[0].slot}"/>'
+            + "".join(f"<metadata key={quoteattr(k)} value={quoteattr(v)}/>" for k, v in own.items())
+            + "".join(f'<part id="{i}" subtype="normal_part"><metadata key="name" value={quoteattr(p.name)}/><metadata key="extruder" value="{p.slot}"/></part>' for i, p in zip(inner, piece.parts))
+            + "</object>"
+        )
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("[Content_Types].xml", TYPES)
+        z.writestr("_rels/.rels", RELS)
+        z.writestr(
+            "3D/3dmodel.model",
+            f'<?xml version="1.0" encoding="UTF-8"?><model unit="millimeter" xml:lang="en-US" xmlns="{CORE}">'
+            f'<metadata name="Application">OrcaSlicer-2.5.0</metadata><resources>{objects}</resources><build>{items}</build></model>',
+        )
+        z.writestr("Metadata/model_settings.config", f'<?xml version="1.0" encoding="UTF-8"?><config>{configs}</config>')
+
+
+def _placement(model: Model, limits, printer: dict) -> str:
+    """3MF transform that centres a model on the bed, turned so that it fits."""
+    whole = model.merged()
     angle = bed_angle(whole, limits)
     if angle is None or whole.extents[2] > limits.height:
         raise UserError(f"The model ({' x '.join(f'{v:.0f}' for v in whole.extents)} mm) does not fit the build volume of {printer['model']}.")
@@ -84,28 +114,7 @@ def _write_project(model: Model, printer: dict, path: Path) -> None:
     turned = whole.vertices[:, :2] @ np.array([[c, s], [-s, c]])
     bed = np.array(limits.bed)
     shift = (bed.min(0) + bed.max(0)) / 2 - (turned.min(0) + turned.max(0)) / 2
-    place = f"{c:.9f} {s:.9f} 0 {-s:.9f} {c:.9f} 0 0 0 1 {shift[0]:.6f} {shift[1]:.6f} {-whole.bounds[0, 2]:.6f}"
-    top = len(model.parts) + 1
-    objects = "".join(_mesh_xml(i, p.mesh) for i, p in enumerate(model.parts, 1))
-    components = "".join(f'<component objectid="{i}"/>' for i in range(1, top))
-    settings = "".join(
-        f'<part id="{i}" subtype="normal_part"><metadata key="name" value={quoteattr(p.name)}/><metadata key="extruder" value="{p.slot}"/></part>'
-        for i, p in enumerate(model.parts, 1)
-    )
-    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
-        z.writestr("[Content_Types].xml", TYPES)
-        z.writestr("_rels/.rels", RELS)
-        z.writestr(
-            "3D/3dmodel.model",
-            f'<?xml version="1.0" encoding="UTF-8"?><model unit="millimeter" xml:lang="en-US" xmlns="{CORE}">'
-            f'<metadata name="Application">OrcaSlicer-2.5.0</metadata><resources>{objects}<object id="{top}" type="model">'
-            f'<components>{components}</components></object></resources><build><item objectid="{top}" transform="{place}" printable="1"/></build></model>',
-        )
-        z.writestr(
-            "Metadata/model_settings.config",
-            f'<?xml version="1.0" encoding="UTF-8"?><config><object id="{top}"><metadata key="name" value={quoteattr(model.model_id)}/>'
-            f'<metadata key="extruder" value="{model.parts[0].slot}"/>{settings}</object></config>',
-        )
+    return f"{c:.9f} {s:.9f} 0 {-s:.9f} {c:.9f} 0 0 0 1 {shift[0]:.6f} {shift[1]:.6f} {-whole.bounds[0, 2]:.6f}"
 
 
 def filament_presets(model: Model, printer: dict) -> list[str]:
@@ -115,7 +124,8 @@ def filament_presets(model: Model, printer: dict) -> list[str]:
 
 def _key(model: Model, printer: dict, presets: list[dict]) -> str:
     digest = hashlib.sha256(str(find_orca()).encode() + str(find_orca().stat().st_mtime_ns).encode())
-    digest.update(json.dumps([printer["model"], presets, [(p.name, p.slot) for p in model.parts]], sort_keys=True).encode())
+    about = [printer["model"], presets, [(p.name, p.slot) for p in model.parts], *([model.notes["plate"]] if is_plate(model) else [])]
+    digest.update(json.dumps(about, sort_keys=True).encode())
     for p in model.parts:
         digest.update(np.asarray(p.mesh.vertices, float).tobytes() + np.asarray(p.mesh.faces, np.int64).tobytes())
     return digest.hexdigest()[:32]
@@ -175,9 +185,11 @@ def slice_model(model: Model, printer: dict, settings: dict[str, str] | None = N
             loads = [write_preset(f, "filament", n, work / f"filament{i}.json") for i, (f, n) in enumerate(zip(filaments, names))]
             _run(
                 [str(find_orca()), "--debug", "2", "--filament-colour", ";".join(COLOURS[: len(names)]), "--datadir", str(work / "data"), "--load-settings", ";".join(map(str, files)), "--load-filaments", ";".join(map(str, loads)),
-                 *(["--arrange", "1"] if len({p.slot for p in model.parts}) > 1 else []), "--slice", "0", "--export-statistics", "--export-3mf", "project.3mf", "--outputdir", str(work), str(work / "in.3mf")],
+                 *(["--arrange", "1"] if is_plate(model) or len({p.slot for p in model.parts}) > 1 else []), "--slice", "0", "--export-statistics", "--export-3mf", "project.3mf", "--outputdir", str(work), str(work / "in.3mf")],
                 work, timeout,
             )  # fmt: skip
+            if (plates := len(list(work.glob("plate_*.statistics.json")))) > 1:  # OrcaSlicer moves what does not fit to further plates
+                raise OrcaError(f"These models do not fit on one plate of {printer['model']}; they need {plates}. Put fewer on each plate.")
             _record_changes(work / "project.3mf", [k for k, v in settings.items() if system.get(k) != v])
             done = Path(tempfile.mkdtemp(prefix="done-", dir=cache))
             for name in ("project.3mf", "plate_1.statistics.json"):

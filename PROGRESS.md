@@ -26,6 +26,8 @@
   fixed: pins could be printed upright, and a brim the slicer skipped still counted.
 - `examples/` holds the exported files: the whole bracket, and the bracket cut at x = 10 with two halves and pins.
 
+- 0.2.0: STEP files, `edit_model` (thicken, remove, resize_hole, scale) and `arrange_plate`.
+
 ## Next
 - Nothing planned.
 

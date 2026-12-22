@@ -8,7 +8,7 @@ repairs the model, finds the setup that uses the least filament and still passes
 its material, and writes a 3MF that opens in OrcaSlicer ready to print.
 
 - Every time and weight comes from slicing with OrcaSlicer, never from an estimate.
-- It works for FDM printers, with one or several filaments. It reads STL, OBJ and 3MF and writes 3MF.
+- It works for FDM printers, with one or several filaments. It reads STL, OBJ, 3MF and STEP and writes 3MF.
 - It never talks to a printer, and it needs none: a slicer is enough to try everything.
 
 ## Install
@@ -46,6 +46,18 @@ Get bracket.stl ready to print. The rubber feet should be TPU.
 
 The first time, a form asks for your printer. `examples/bracket.stl` is the model of the example below.
 
+Several files, or the pieces of a split model, can print together:
+
+```
+Optimize lid.step and box.step and put them on one plate, with two lids.
+```
+
+Small fixes with exact measurements need no CAD program:
+
+```
+Thicken the thin fin to 0.84 mm and make the two screw holes 6 mm.
+```
+
 Cuts and joints change your design, so you start them yourself:
 
 ```
@@ -75,14 +87,15 @@ bond to PLA, and offered both files.
 | `load_model`, `inspect_model`, `render_model` | Reads the file, measures it, draws it |
 | `check_printability`, `repair_model` | Lists what would fail, with numbers and limits. Closes broken meshes |
 | `assign_materials` | Gives bodies or regions their own filament and warns about bad pairs |
+| `arrange_plate` | Puts several models on one plate, each with its own settings |
 | `optimize_print`, `slice_and_estimate`, `export_print` | Slices alternatives, reports time and grams, writes the 3MF |
-| `smooth_model`, `split_model`, `add_connectors`, `make_fit_test` | Only on request, see below |
+| `edit_model`, `smooth_model`, `split_model`, `add_connectors`, `make_fit_test` | Only on request, see below |
 
 All limits stand in [limits.json](src/print_prep/limits.json) with their reason or source.
 
 ## Tools that change your design
 
-The last four show a preview first and change nothing. They apply it only after you agree in a form, and they always make
+The last five show a preview first and change nothing. They apply it only after you agree in a form, and they always make
 a new version. Claude Code also asks before each of their calls. To make that rule explicit in your own settings, add this
 to `~/.claude/settings.json` (a plugin cannot ship it):
 
@@ -90,6 +103,7 @@ to `~/.claude/settings.json` (a plugin cannot ship it):
 {
   "permissions": {
     "ask": [
+      "mcp__plugin_print-prep_print-prep__edit_model",
       "mcp__plugin_print-prep_print-prep__smooth_model",
       "mcp__plugin_print-prep_print-prep__split_model",
       "mcp__plugin_print-prep_print-prep__add_connectors",
@@ -112,6 +126,9 @@ bond. Clearances use a default of 0.2 mm per side until you print `make_fit_test
 
 - Snap-fits are offered for PLA, PETG, ABS, ASA and PC-ABS only. No sourced strain limit was found for other filaments.
 - With two filaments, the prime tower needs room next to the part. Parts within about 70 mm of the bed size are refused.
+- `edit_model` makes four fixed changes: thicken an even wall, remove a feature, resize a hole between flat faces, scale.
+  New features need a CAD program or a CAD library that Claude writes code for. Export STEP or STL from there.
+- A plate holds what fits on one bed. More than that is refused.
 - Self-intersections inside one shell are reported, not repaired.
 - OrcaSlicer profiles are read from the format of version 2.5. A later version may change it, and is then refused with a
   message.

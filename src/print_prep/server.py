@@ -2,6 +2,7 @@
 
 import json
 import shutil
+import zipfile
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
@@ -13,7 +14,7 @@ from mcp.server.mcpserver.resolve import Elicit, Resolve
 from mcp_types import CallToolResult, TextContent, ToolAnnotations
 from pydantic import BaseModel, Field, create_model
 
-from . import check, connect, geometry, load, materials, optimize, preview, printer, render, repair, slicing, smooth, split, store
+from . import check, connect, edit, geometry, load, materials, optimize, plate, preview, printer, render, repair, slicing, smooth, split, store
 from .store import Model, Part, UserError
 
 server = MCPServer(
@@ -21,7 +22,8 @@ server = MCPServer(
     instructions=(
         "Prepares 3D models for FDM printing with OrcaSlicer. Usual order: set_printer, load_model, inspect_model, "
         "render_model, check_printability, assign_materials if asked, optimize_print, export_print. "
-        "smooth_model, split_model, add_connectors and make_fit_test change the shape: suggest them when useful, but call "
+        "To print several models together, use arrange_plate after optimizing each. "
+        "edit_model, smooth_model, split_model, add_connectors and make_fit_test change the shape: suggest them when useful, but call "
         "them only when the user asks. "
         "Lengths are millimetres and mass is grams. Tools that change geometry return a new model_id and keep the old one."
     ),
@@ -34,6 +36,14 @@ def can_ask(ctx: Context) -> bool:
     """Whether this client shows forms."""
     asks = ctx.client_capabilities.elicitation if ctx.client_capabilities else None
     return asks is not None and (asks.form is not None or asks.url is None)
+
+
+def shape(model_id: str) -> Model:
+    """A stored model that is one object. Plates hold several and can only be drawn, sliced and exported."""
+    model = store.get(model_id)
+    if plate.is_plate(model):
+        raise UserError(f"{model_id} is a plate. Use this tool on a model on it: {', '.join(p.model_id for p in plate.pieces(model))}. Then arrange the plate again.")
+    return model
 
 
 # --- set_printer -------------------------------------------------------------
@@ -146,7 +156,7 @@ def set_printer(
 
 @server.tool(annotations=STEP)
 def load_model(path: str, unit: Literal["", "mm", "cm", "m", "inch"] = "") -> dict[str, Any]:
-    """Load an STL, OBJ or 3MF file and get its model_id and size.
+    """Load an STL, OBJ, 3MF or STEP file and get its model_id and size.
 
     STL and OBJ store no unit, so millimetres are assumed. If unit_warnings is not empty, confirm the size with the
     user, then load again with the right unit.
@@ -161,7 +171,7 @@ def inspect_model(model_id: str) -> dict[str, Any]:
     Regions have ids such as hole-1, flat-3 or protrusion-2 (a solid piece that sticks out, like a foot or a boss).
     Other tools accept these ids. They belong to this model_id only. Use render_model to see where they are.
     """
-    return geometry.inspect(store.get(model_id))
+    return geometry.inspect(shape(model_id))
 
 
 @server.tool(annotations=READ)
@@ -200,7 +210,7 @@ def check_printability(model_id: str, supports: bool = False, brim_mm: Annotated
     need a change to the model, the others are slicer choices that optimize_print makes.
     """
     limits = printer.rules(store.load_printer())
-    found = check.check(store.get(model_id), limits, check.Setup(supports, brim_mm))
+    found = check.check(shape(model_id), limits, check.Setup(supports, brim_mm))
     return {
         "model_id": model_id,
         "limits_from": limits.source,
@@ -217,7 +227,7 @@ def repair_model(model_id: str) -> dict[str, Any]:
 
     Reports how much the volume and size changed. Tell the user when `closed` is false or intersections are left.
     """
-    old = store.get(model_id)
+    old = shape(model_id)
     fixed = [(p, *repair.repair_mesh(p.mesh)) for p in old.parts]
     parts = [Part(p.name, mesh, p.slot) for p, mesh, _ in fixed]
     new = store.save(Model(parts, old.model_id, "repair", old.materials, old.settings, old.notes), model_id)
@@ -244,7 +254,7 @@ def assign_materials(model_id: str, assignments: Annotated[list[Assignment], Fie
     leave it empty for the printer's default. Show the user render_model with the regions highlighted when the choice
     is not obvious, and pass on every warning. Run optimize_print afterwards.
     """
-    return materials.assign(store.get(model_id), printer.current(), [a.model_dump() for a in assignments], rest)[1]
+    return materials.assign(shape(model_id), printer.current(), [a.model_dump() for a in assignments], rest)[1]
 
 
 # --- slice ---------------------------------------------------------------------
@@ -258,8 +268,17 @@ def _setup_of(model: Model) -> check.Setup:
 
 
 def _slicer_warnings(model: Model) -> list[dict]:
-    found = check.check(model, printer.rules(store.load_printer()), _setup_of(model))
-    return [f.as_dict() for f in found[:10]]
+    limits, out = printer.rules(store.load_printer()), []
+    for piece in plate.pieces(model):
+        where = {"model": piece.model_id} if plate.is_plate(model) else {}
+        out += [where | f.as_dict() for f in check.check(piece, limits, _setup_of(piece))[:10]]
+    return out[:20]
+
+
+def _settings(model: Model) -> dict | str:
+    if plate.is_plate(model):
+        return {p.model_id: p.settings or "plain default profile" for p in plate.pieces(model)}
+    return model.settings or "plain default profile"
 
 
 @server.tool(annotations=STEP)
@@ -275,7 +294,7 @@ def slice_and_estimate(model_id: str) -> dict[str, Any]:
         "model_id": model_id,
         **result.as_dict(),
         "profile": f"{active['machine']} / {active['process']}",
-        "changed_settings": model.settings or "none: plain default profile",
+        "changed_settings": _settings(model),
         "slicer": result.slicer,
         "findings_with_these_settings": _slicer_warnings(model),
         "needs_a_real_print_to_confirm": UNVERIFIED,
@@ -299,7 +318,33 @@ def optimize_print(
     def progress(done: float, total: float, message: str) -> None:
         anyio.from_thread.run(ctx.report_progress, done, total, message)
 
-    return optimize.optimize(store.get(model_id), intended_use, time_budget_s, progress)
+    return optimize.optimize(shape(model_id), intended_use, time_budget_s, progress)
+
+
+@server.tool(annotations=STEP)
+def arrange_plate(model_ids: Annotated[list[str], Field(min_length=2, max_length=36)]) -> CallToolResult:
+    """Put several models on one plate, so that they print together from one 3MF. Returns a model_id for export_print.
+
+    Give the model_ids that optimize_print returned: each keeps its own orientation, supports, brim, walls and infill.
+    Repeat an id to print it more than once. OrcaSlicer chooses the positions; the picture shows them. Models that do
+    not fit together are refused.
+    """
+    active = printer.current()
+    model = plate.combine([store.get(i) for i in model_ids], active["filament"])
+    result = slicing.slice_model(model, active)
+    with zipfile.ZipFile(result.project) as z:
+        picture = z.read("Metadata/top_1.png")
+    report = {
+        "model_id": model.model_id,
+        "models": model_ids,
+        **result.as_dict(),
+        "warnings": materials.warnings(model, active),
+        "not_optimized": sorted({p.model_id for p in plate.pieces(model) if not p.settings}),
+        "findings_with_these_settings": _slicer_warnings(model),
+        "slicer": result.slicer,
+        "needs_a_real_print_to_confirm": UNVERIFIED,
+    }
+    return _reply(report, picture)
 
 
 @server.tool(annotations=STEP)
@@ -324,7 +369,7 @@ def export_print(model_id: str, path: str, overwrite: bool = False) -> dict[str,
         "model_id": model_id,
         **result.as_dict(),
         "profile": f"{active['machine']} / {active['process']}",
-        "settings": model.settings or "plain default profile",
+        "settings": _settings(model),
         "slicer": result.slicer,
         "findings_with_these_settings": _slicer_warnings(model),
         "needs_a_real_print_to_confirm": UNVERIFIED,
@@ -382,6 +427,43 @@ def _preview(action: str, source: list[str], models: list[tuple[str, Model]], qu
 
 
 @server.tool(annotations=STEP, meta=ON_REQUEST)
+def edit_model(
+    answer: Answer,
+    model_id: str = "",
+    action: Literal["", "thicken", "remove", "resize_hole", "scale"] = "",
+    region: str = "",
+    value: float = 0,
+    preview_id: str = "",
+) -> CallToolResult:
+    """Only when the user asks to change the shape. One small edit with exact measurements.
+
+    thicken: region is a flat face of an even wall, value its new thickness; it grows equally on both sides.
+    remove: region is a protrusion or body to take away, or a hole to fill.
+    resize_hole: region is a hole between flat faces, value its new diameter.
+    scale: value is the factor for the whole model, such as 1.5.
+    First call: these arguments, returns a preview with images and the printability before and after. Second call:
+    preview_id alone, which asks the user and then creates a new model_id. Region ids change with every new model_id.
+    Take value from the user or offer them a choice; never decide a dimension for them. For anything else, such as new
+    features, the user needs a CAD program.
+    """
+    if preview_id:
+        return _apply("edit_model", preview_id, answer)
+    if not action or (action != "scale" and not region):
+        raise UserError("Give action, and region unless action is scale.")
+    old = shape(model_id)
+    new, report = edit.edit(old, action, region, value, printer.rules(store.load_printer()))
+    before = render.render(old, ["iso", "iso_below"], [region] if region else None)
+    after = render.render(new, ["iso", "iso_below"])
+    what = {
+        "thicken": f"Thicken the wall at {region} from {report.get('thickness_before_mm')} to {value:g} mm",
+        "remove": f"Remove {region}",
+        "resize_hole": f"Change {region} from {report.get('diameter_before_mm')} to {value:g} mm diameter",
+        "scale": f"Scale the model by {value:g}",
+    }[action]
+    return _preview("edit_model", [model_id], [(model_id, new)], f"{what} in {model_id}? The original is kept.", report, before, after)
+
+
+@server.tool(annotations=STEP, meta=ON_REQUEST)
 def smooth_model(
     answer: Answer,
     model_id: str = "",
@@ -398,7 +480,7 @@ def smooth_model(
     """
     if preview_id:
         return _apply("smooth_model", preview_id, answer)
-    old = store.get(model_id)
+    old = shape(model_id)
     new, report = smooth.smooth(old, regions or [], strength, keep_sharp)
     gap = np.array([old.merged().extents[0] * 1.2, 0, 0])
     image = preview.picture([("before", old, 0 * gap), ("after", new, gap)])
@@ -427,7 +509,7 @@ def split_model(
     """
     if preview_id:
         return _apply("split_model", preview_id, answer)
-    old, limits, extra = store.get(model_id), printer.rules(store.load_printer()), {}
+    old, limits, extra = shape(model_id), printer.rules(store.load_printer()), {}
     if how == "plane" and normal and np.linalg.norm(normal) > 1e-9:
         size = float(np.linalg.norm(normal))
         cuts = [{"normal": (np.array(normal) / size).round(6).tolist(), "at": round(at / size, 4)}]
@@ -483,7 +565,7 @@ def add_connectors(
     """
     if preview_id:
         return _apply("add_connectors", preview_id, answer)
-    a, b, active = store.get(piece_a), store.get(piece_b), printer.current()
+    a, b, active = shape(piece_a), shape(piece_b), printer.current()
     asked = {k: v for k, v in sizes.model_dump().items() if v} if sizes else {}
     models, report, axis = connect.connect(a, b, active, printer.rules(active), kind, permanent, opened_often, load, screw_size, asked)
     gap = max(12.0, 0.4 * max(m.merged().extents.max() for _, m in models)) * axis

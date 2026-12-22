@@ -18,7 +18,8 @@ the numbers in chat before the second call, so the user knows what the form is a
    [references/joints.md](references/joints.md) compares the joints.
 4. `add_connectors` for each pair of neighbouring pieces. Do this before optimize_print, which turns the pieces so that
    they no longer face each other. Use the newest model_ids: a middle piece gets two joints, one after the other.
-5. `optimize_print` and `export_print` for every piece, and for loose pins.
+5. `optimize_print` for every piece and for loose pins. Then `arrange_plate` with all winners and one `export_print`. If they
+   do not fit on one plate, make several.
 
 ## Clearance
 

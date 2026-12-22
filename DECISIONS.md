@@ -46,3 +46,9 @@
   the user works in.
 - **A lighter setup that keeps a shape problem is reported next to the winner.** The first full run showed why: a 0.3 mm
   fin only passes lying flat, which made the winner twice as heavy as the setup most users would choose.
+- **STEP is read with `cascadio`**, 42 MB, not with CadQuery or build123d, which are several times larger and mostly
+  unused here. It gives triangles, not CAD faces. It runs in its own process, since damaged files can crash native code.
+- **`edit_model` has four fixed actions, not free modelling.** They cover what `check_printability` can find. A tool that
+  runs CAD scripts would execute arbitrary code, which the brief rules out.
+- **OrcaSlicer arranges the plate**, because it knows the prime tower, brims and spacing. It moves what does not fit to
+  further plates without an error, so more than one plate is refused here.
