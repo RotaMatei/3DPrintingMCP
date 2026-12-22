@@ -161,7 +161,8 @@ bond. Clearances use a default of 0.2 mm per side until you print `make_fit_test
 - `edit_model` makes four fixed changes: thicken an even wall, remove a feature, resize a hole between flat faces, scale.
   Models that `design_part` made can change in any way with `revise_part`.
 - `design_part` knows boxes, cylinders, cones, outlines pulled or turned, holes, rounded and bevelled edges, and hollow
-  parts. It has no text, threads, free curves or sweeps.
+  parts. It has no text, threads, free curves or sweeps. A design can have several parts, each with its own filament and
+  colour.
 - The Python packages take about 670 MB, half of it for the CAD kernel.
 - A plate holds what fits on one bed. More than that is refused.
 - Self-intersections inside one shell are reported, not repaired.

@@ -6,6 +6,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+import time
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -122,9 +123,14 @@ def filament_presets(model: Model, printer: dict) -> list[str]:
     return [model.materials.get(s, printer["filament"]) for s in range(1, max(p.slot for p in model.parts) + 1)]
 
 
+def colours(model: Model, count: int) -> list[str]:
+    chosen = model.notes.get("colours", {})
+    return [chosen.get(str(i + 1), c) for i, c in enumerate(COLOURS[:count])]
+
+
 def _key(model: Model, printer: dict, presets: list[dict]) -> str:
     digest = hashlib.sha256(str(find_orca()).encode() + str(find_orca().stat().st_mtime_ns).encode())
-    about = [printer["model"], presets, [(p.name, p.slot) for p in model.parts], *([model.notes["plate"]] if is_plate(model) else [])]
+    about = [printer["model"], presets, [(p.name, p.slot) for p in model.parts], *([model.notes["plate"]] if is_plate(model) else []), *([model.notes["colours"]] if "colours" in model.notes else [])]
     digest.update(json.dumps(about, sort_keys=True).encode())
     for p in model.parts:
         digest.update(np.asarray(p.mesh.vertices, float).tobytes() + np.asarray(p.mesh.faces, np.int64).tobytes())
@@ -147,11 +153,16 @@ def _record_changes(project: Path, changed: list[str]) -> None:
     os.replace(fresh, project)
 
 
-def _run(command: list[str], folder: Path, timeout: float) -> None:
+def _run(command: list[str], folder: Path, timeout: float, retry: bool = True) -> None:
     try:
         done = subprocess.run(command, cwd=folder, capture_output=True, text=True, errors="replace", timeout=timeout, stdin=subprocess.DEVNULL)
     except subprocess.TimeoutExpired as error:
         raise OrcaError(f"OrcaSlicer did not finish within {timeout:.0f} s.") from error
+    except OSError as error:  # Windows sometimes fails to start a Store app while others are starting
+        if not retry:
+            raise OrcaError(f"OrcaSlicer could not be started: {error}") from error
+        time.sleep(2)
+        return _run(command, folder, timeout, retry=False)
     if done.returncode or not (folder / "plate_1.statistics.json").is_file():
         reason = ""
         if (folder / "result.json").is_file():
@@ -184,7 +195,7 @@ def slice_model(model: Model, printer: dict, settings: dict[str, str] | None = N
             files = [write_preset(machine, "machine", printer["machine"], work / "machine.json"), write_preset(process, "process", printer["process"], work / "process.json")]
             loads = [write_preset(f, "filament", n, work / f"filament{i}.json") for i, (f, n) in enumerate(zip(filaments, names))]
             _run(
-                [str(find_orca()), "--debug", "2", "--filament-colour", ";".join(COLOURS[: len(names)]), "--datadir", str(work / "data"), "--load-settings", ";".join(map(str, files)), "--load-filaments", ";".join(map(str, loads)),
+                [str(find_orca()), "--debug", "2", "--filament-colour", ";".join(colours(model, len(names))), "--datadir", str(work / "data"), "--load-settings", ";".join(map(str, files)), "--load-filaments", ";".join(map(str, loads)),
                  *(["--arrange", "1"] if is_plate(model) or len({p.slot for p in model.parts}) > 1 else []), "--slice", "0", "--export-statistics", "--export-3mf", "project.3mf", "--outputdir", str(work), str(work / "in.3mf")],
                 work, timeout,
             )  # fmt: skip

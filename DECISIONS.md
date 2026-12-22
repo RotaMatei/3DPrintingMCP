@@ -60,3 +60,5 @@
   step, and every version is kept.
 - **Six small skills instead of one long one**, so that only the one in use fills the conversation. A test keeps each below
   3,200 characters and its description, which is always loaded, below 340.
+- **Colours belong to parts of a design, not to regions cut out afterwards.** Boxes cannot follow a tilted face such as the
+  valve cover of a V engine. A feature names its part, and the part that began later wins where two overlap.

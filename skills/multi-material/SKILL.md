@@ -11,7 +11,8 @@ Needs a printer and a loaded model (see the prepare-print skill).
    at the bottom. Highlight your match with `render_model` and `regions`, and look at the image yourself.
 2. Show the user the match when more than one reading is possible. Four equal feet need no question; "the top part" does.
 3. `assign_materials` with one entry per region and `rest` for everything else. If no region fits, use a `box` in mm.
-   For two colours of one material, give each its own `slot`.
+   For two colours of one material, give each its own `slot`. Set `colour` when the user names one. Parts of a designed
+   model go by the names they were given there.
 4. Pass on every warning. [references/pairs.md](references/pairs.md) explains them and offers ways out.
 5. `optimize_print`, then report `filament_change_waste_g` as its own number.
 

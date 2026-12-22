@@ -260,13 +260,14 @@ def _designed(model: Model, report: dict) -> CallToolResult:
 def design_part(
     name: Annotated[str, Field(pattern=r"^[A-Za-z][A-Za-z0-9 _-]{0,39}$")],
     parameters: Annotated[list[design.Parameter], Field(min_length=1, max_length=60)],
-    features: Annotated[list[design.AnyFeature], Field(min_length=1, max_length=100)],
+    features: Annotated[list[design.AnyFeature], Field(min_length=1, max_length=400)],
 ) -> CallToolResult:
     """Make a new part with exact measurements, only when the user wants one designed. Returns a model_id and a picture.
 
     parameters name every measurement; mark what the user did not say as assumed, with the reason. features are built
     in order: the first adds material, later ones add, cut, drill, round or hollow. Refer to parameters by name instead
-    of repeating numbers. x is right, y is back, z is up, and z = 0 is the bed. All features must end up as one solid;
+    of repeating numbers. For several filaments or colours give features a part name, then call assign_materials with
+    those names. x is right, y is back, z is up, and z = 0 is the bed. All features must end up as one solid;
     make a separate part for each piece. `clearance` is predefined: the gap per side for parts that fit together.
     Look at the picture before showing it, and tell the user every assumed value.
     """
@@ -278,7 +279,7 @@ def design_part(
 def revise_part(
     model_id: str,
     parameters: Annotated[list[design.Parameter], Field(max_length=60)] | None = None,
-    features: Annotated[list[design.AnyFeature], Field(max_length=100)] | None = None,
+    features: Annotated[list[design.AnyFeature], Field(max_length=400)] | None = None,
     remove: list[str] | None = None,
 ) -> CallToolResult:
     """Change a part made with design_part and rebuild it as a new model_id. The old one is kept.
@@ -313,20 +314,21 @@ class Assignment(BaseModel):
     """One piece of the model and the filament it gets."""
 
     material: str = Field(description='What the user said, such as "TPU", or a full OrcaSlicer preset name')
-    region: str = Field("", description="A body or protrusion id from inspect_model")
+    region: str = Field("", description="A part name from design_part or load_model, or a body or protrusion id from inspect_model")
     box: list[list[float]] | None = Field(None, description="Instead of region: [[xmin, ymin, zmin], [xmax, ymax, zmax]] in mm")
     slot: int = Field(0, ge=0, le=printer.MAX_SLOTS, description="Filament slot; 0 picks one. Set it for two colours of one material")
+    colour: str = Field("", pattern=r"^(#[0-9A-Fa-f]{6})?$", description="Colour of the filament as #RRGGBB, shown in pictures and in OrcaSlicer")
 
 
 @server.tool(annotations=STEP)
-def assign_materials(model_id: str, assignments: Annotated[list[Assignment], Field(min_length=1, max_length=64)], rest: str = "") -> dict[str, Any]:
+def assign_materials(model_id: str, assignments: Annotated[list[Assignment], Field(min_length=1, max_length=64)], rest: str = "", rest_colour: Annotated[str, Field(pattern=r"^(#[0-9A-Fa-f]{6})?$")] = "") -> dict[str, Any]:
     """Give parts of a model their own filament. Returns a new model_id.
 
     A region of a single solid is first cut into its own body, with no gap. rest is the material of everything else;
     leave it empty for the printer's default. Show the user render_model with the regions highlighted when the choice
     is not obvious, and pass on every warning. Run optimize_print afterwards.
     """
-    return materials.assign(shape(model_id), printer.current(), [a.model_dump() for a in assignments], rest)[1]
+    return materials.assign(shape(model_id), printer.current(), [a.model_dump() for a in assignments], rest, rest_colour)[1]
 
 
 # --- slice ---------------------------------------------------------------------

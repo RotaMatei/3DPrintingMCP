@@ -24,11 +24,11 @@ def pieces(model: Model) -> list[Model]:
     return out
 
 
-def _slots(model: Model, materials: dict[int, str], default: str) -> dict[int, int]:
+def _slots(model: Model, materials: dict[int, tuple[str, str]], default: str) -> dict[int, int]:
     """Slot of this model -> slot on the plate. The same filament shares a slot, two colours in one model stay apart."""
     out: dict[int, int] = {}
     for slot in sorted({p.slot for p in model.parts}):
-        preset = model.materials.get(slot, default)
+        preset = model.materials.get(slot, default), model.notes.get("colours", {}).get(str(slot), "")
         same = [s for s in [slot, *materials] if materials.get(s) == preset and s not in out.values()]
         new = same[0] if same else slot if slot not in materials else max(materials) + 1
         out[slot], materials[new] = new, preset
@@ -36,7 +36,7 @@ def _slots(model: Model, materials: dict[int, str], default: str) -> dict[int, i
 
 
 def combine(models: Iterable[Model], default: str) -> Model:
-    materials: dict[int, str] = {}
+    materials: dict[int, tuple[str, str]] = {}
     parts: list[Part] = []
     items, x = [], 0.0
     for model in models:
@@ -51,4 +51,5 @@ def combine(models: Iterable[Model], default: str) -> Model:
         x += width + GAP
         parts += moved
         items.append({"model_id": model.model_id, "parts": len(moved), "settings": model.settings})
-    return store.save(Model(parts, None, "arrange_plate", materials, {}, {"plate": items}), "plate")
+    colours = {str(s): c for s, (_, c) in materials.items() if c}
+    return store.save(Model(parts, None, "arrange_plate", {s: m for s, (m, _) in materials.items()}, {}, {"plate": items} | ({"colours": colours} if colours else {})), "plate")

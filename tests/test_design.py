@@ -1,15 +1,19 @@
 """Parts built from measurements."""
 
+import json
+import zipfile
+
 import numpy as np
 import pytest
 from mcp import Client
 from pydantic import TypeAdapter, ValidationError
 
-from print_prep import design, edit, geometry, store
+from print_prep import design, edit, geometry, materials, plate, store
 from print_prep.check import Rules
 from print_prep.load import load
 from print_prep.optimize import optimize
 from print_prep.server import server
+from print_prep.slicing import slice_model
 from print_prep.store import UserError
 
 FEATURES = TypeAdapter(list[design.AnyFeature])
@@ -89,6 +93,7 @@ def test_screw_heads_edges_and_hollows(feature, volume):
         ([PLATE, {"id": "r", "type": "round", "size": 1, "near": [[0, 0, 50]]}], "no such edge within"),
         ([PLATE, {"id": "p", "type": "extrude", "height": 9, "points": [[0, 0], [9, 9], [9, 0], [0, 9]]}], "'p'"),
         ([PLATE, PLATE], "its own id"),
+        ([PLATE, {"id": "e", "type": "box", "size": [40, 30, 6], "at": [40, 30, 0]}, {"id": "b", "type": "box", "size": [80, 60, 2], "at": [20, 15, -1.9]}], r"overlap a little, near \[20.0, 15.0"),
         ([PLATE | {"size": [0, 5, 5]}], "above zero"),
         ([PLATE | {"size": ["wide", 5, 5]}], "Unknown parameter 'wide'"),
         ([PLATE | {"size": ["x*1e9", 5, 5]}], "outside the limit"),
@@ -160,3 +165,30 @@ async def test_design_through_the_server(tmp_path):
         assert again.is_error and "already exists" in again.content[0].text
         bad = await client.call_tool("design_part", {"name": "x", "parameters": [{"name": "a", "value": "__import__('os')", "source": "user"}], "features": [PLATE]})
         assert bad.is_error and "may only use numbers" in bad.content[0].text
+
+
+def test_features_can_form_parts_with_their_own_filament_and_colour(a1, tmp_path):
+    model, report = make(
+        PLATE,
+        {"id": "knob", "type": "cylinder", "diameter": 10, "height": 8, "at": [0, 0, 4], "part": "red"},
+        {"id": "hole", "type": "hole", "diameter": 4, "at": [0, 0, 12]},
+    )
+    inside, bore = np.pi * 25 * 2, np.pi * 4
+    assert report["parts"] == [p.name for p in model.parts] == ["main", "red"]
+    assert [p.mesh.volume for p in model.parts] == pytest.approx([7200 - inside - 4 * bore, np.pi * 25 * 8 - 8 * bore], rel=2e-3)
+    items = [{"region": "red", "material": "Bambu PLA Silk", "slot": 2, "colour": "#CC0000"}]
+    painted, _ = materials.assign(model, a1, items, "PLA", "#101010")
+    assert [p.slot for p in painted.parts] == [1, 2] and painted.notes["colours"] == {"1": "#101010", "2": "#CC0000"}
+    every = [{"region": "main", "material": "Bambu PLA Matte", "slot": 1}, *items]
+    assert [materials.assign(model, a1, every, "")[0].materials[s] for s in (1, 2)] == ["Bambu PLA Matte @BBL A1", "Bambu PLA Silk @BBL A1"]
+    sliced = slice_model(painted, a1)
+    assert [f["slot"] for f in sliced.filaments] == [1, 2]
+    with zipfile.ZipFile(sliced.project) as z:
+        assert json.loads(z.read("Metadata/project_settings.config"))["filament_colour"] == ["#101010", "#CC0000"]
+    assert plate.combine([painted, painted], "").notes["colours"] == painted.notes["colours"]
+    (tmp_path / "two.step").write_bytes(design.step(model))
+    assert sorted(p.name for p in load(str(tmp_path / "two.step"), "", Rules())[0].parts) == ["main", "red"]
+    with pytest.raises(UserError, match="'main': later parts cover it"):
+        make(PLATE, PLATE | {"id": "over", "size": [50, 50, 10], "part": "red"})
+    with pytest.raises(UserError, match="Loose near"):
+        make(PLATE, {"id": "far", "type": "box", "size": [5, 5, 5], "at": [90, 0, 0], "part": "red"})

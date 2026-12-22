@@ -98,21 +98,28 @@ def region_solid(model: Model, region: str, box: list[list[float]] | None) -> m3
     return found.solid
 
 
-def assign(model: Model, printer: dict, assignments: list[dict], rest: str) -> tuple[Model, dict]:
+def assign(model: Model, printer: dict, assignments: list[dict], rest: str, rest_colour: str = "") -> tuple[Model, dict]:
     """Cut the chosen regions into their own parts and set the filament of every part."""
     materials = {s: model.materials.get(s, printer["filament"]) for s in sorted({p.slot for p in model.parts})}
     others: dict[str, list[str]] = {}
     base_slot = model.parts[0].slot
     if rest:
         materials[base_slot], others[rest] = find_filament(printer, rest)
-    parts = [(p.name, geometry.to_solid(p.mesh), p.slot) for p in model.parts]
+    named = {item.get("region") for item in assignments}  # they leave their old slot, which another part may then take
+    parts = [(p.name, geometry.to_solid(p.mesh), 0 if p.name in named else p.slot) for p in model.parts]
     before = sum(s.volume() for _, s, _ in parts)
+    colours = dict(model.notes.get("colours", {})) | ({str(base_slot): rest_colour} if rest_colour else {})
     for item in assignments:
         preset, others[item["material"]] = find_filament(printer, item["material"])
         slot = item.get("slot") or next((s for s, m in materials.items() if m == preset), max(materials) + 1)
         if slot in materials and materials[slot] != preset and any(s == slot for *_, s in parts):
             raise UserError(f"Slot {slot} already holds {materials[slot]}.")
         materials[slot] = preset
+        if item.get("colour"):
+            colours[str(slot)] = item["colour"]
+        if any(n == item.get("region") for n, *_ in parts):
+            parts = [(n, s, slot if n == item["region"] else old) for n, s, old in parts]
+            continue
         area = region_solid(model, item.get("region", ""), item.get("box"))
         name, fresh, taken = item.get("region") or "box", [], 0.0
         for old, solid, old_slot in parts:
@@ -130,7 +137,7 @@ def assign(model: Model, printer: dict, assignments: list[dict], rest: str) -> t
         parts = fresh
     out = [Part(n, geometry.to_mesh(s), slot) for n, s, slot in parts]
     used = {p.slot for p in out}
-    new = store.save(Model(out, model.model_id, "assign_materials", {s: m for s, m in materials.items() if s in used}, {}, model.notes), model.model_id)
+    new = store.save(Model(out, model.model_id, "assign_materials", {s: m for s, m in materials.items() if s in used}, {}, model.notes | ({"colours": colours} if colours else {})), model.model_id)
     return new, {
         "model_id": new.model_id,
         "parts": [{"name": p.name, "slot": p.slot, "filament": new.materials[p.slot], "volume_mm3": round(float(p.mesh.volume), 2)} for p in out],

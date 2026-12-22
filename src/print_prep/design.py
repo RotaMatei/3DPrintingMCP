@@ -22,6 +22,7 @@ Num = Annotated[float | str, Field(description='mm, or arithmetic with parameter
 Point = Annotated[list[Num], Field(min_length=3, max_length=3)]
 Side = Literal["+x", "-x", "+y", "-y", "+z", "-z"]
 LARGEST = 2000.0
+TIMEOUT = 240
 OPERATORS = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul, ast.Div: operator.truediv}
 FUNCTIONS = {
     "min": min, "max": max, "abs": abs, "sqrt": math.sqrt,
@@ -42,6 +43,7 @@ class Parameter(Strict):
 
 class Feature(Strict):
     id: str = Field(pattern=r"^[a-z][a-z0-9_-]{0,39}$")
+    part: str = Field("main", pattern=r"^[a-z][a-z0-9_-]{0,39}$", description="Give features that get their own filament or colour another part name")
 
 
 class Placed(Feature):
@@ -198,7 +200,7 @@ def _numbers(features: list[dict], known: dict[str, float]) -> list[dict]:
             raise UserError(f"Unknown parameter {name!r}. Known: {', '.join(known)}.")
         return known[name]
 
-    texts = ("id", "type", "direction", "plane", "side", "parallel_to", "open", "cut")
+    texts = ("id", "part", "type", "direction", "plane", "side", "parallel_to", "open", "cut")
 
     def walk(key: str, value: Any) -> Any:
         if value is None or key in texts:
@@ -226,28 +228,36 @@ def _numbers(features: list[dict], known: dict[str, float]) -> list[dict]:
     return out
 
 
-def _run(spec: dict, step: bool) -> tuple[trimesh.Trimesh, dict, bytes | None]:
+def _touching(mesh: trimesh.Trimesh) -> str:
+    """Where faces of a mesh meet along an edge that more or fewer than two of them share."""
+    edges, uses = np.unique(mesh.edges_sorted, axis=0, return_counts=True)
+    places = np.unique(mesh.vertices[edges[uses != 2]].mean(axis=1).round(1), axis=0)
+    return f", near {', '.join(str(p.tolist()) for p in places[:: max(1, len(places) // 6)][:6])}" if len(places) else ""
+
+
+def _run(spec: dict, step: bool) -> tuple[list[Part], dict, bytes | None]:
     """Build in a process of its own: impossible shapes can crash or stall a CAD kernel."""
     features = _numbers(spec["features"], resolve(spec["parameters"]))
     with tempfile.TemporaryDirectory() as folder:
         job, result = Path(folder, "job.json"), Path(folder, "result.json")
         job.write_text(json.dumps({"name": spec["name"], "features": features, "step": step}), encoding="utf-8")
         try:
-            subprocess.run([sys.executable, "-I", "-m", "print_prep.cad", str(job), folder], capture_output=True, timeout=90, stdin=subprocess.DEVNULL)
+            subprocess.run([sys.executable, "-I", "-m", "print_prep.cad", str(job), folder], capture_output=True, timeout=TIMEOUT, stdin=subprocess.DEVNULL)
         except subprocess.TimeoutExpired as error:
-            raise UserError("Building took longer than 90 seconds. Use fewer features or fewer rounded edges.") from error
+            raise UserError(f"Building took longer than {TIMEOUT} seconds. Use fewer features or fewer rounded edges.") from error
         if not result.is_file():
             raise UserError("The CAD kernel crashed on this shape. Leave out the last rounded or hollowed feature and try again.")
         report = json.loads(result.read_text(encoding="utf-8"))
         if "error" in report:
             raise UserError(report["error"])
         with np.load(Path(folder, "mesh.npz"), allow_pickle=False) as data:
-            mesh = trimesh.Trimesh(data["points"], data["faces"], process=True)
-        a, b, c = mesh.faces.T
-        mesh.update_faces((a != b) & (b != c) & (a != c))  # pointed tips leave a triangle with two equal corners
-        if not geometry.is_solid(mesh):
-            raise UserError("The shape has touching edges or points, so it is not one closed solid. Let the features overlap a little.")
-        return mesh, report, Path(folder, "part.step").read_bytes() if step else None
+            parts = [Part(name, trimesh.Trimesh(data[f"v{i}"], data[f"f{i}"], process=True)) for i, name in enumerate(report["parts"])]
+        for part in parts:
+            a, b, c = part.mesh.faces.T
+            part.mesh.update_faces((a != b) & (b != c) & (a != c))  # pointed tips leave a triangle with two equal corners
+            if not geometry.is_solid(part.mesh):
+                raise UserError(f"The part {part.name!r} has touching edges or points, so it is not a closed solid. Let the features overlap a little{_touching(part.mesh)}.")
+        return parts, report, Path(folder, "part.step").read_bytes() if step else None
 
 
 def build(name: str, parameters: list[dict], features: list[dict], printer: dict | None, parent: str | None = None) -> tuple[Model, dict]:
@@ -260,13 +270,16 @@ def build(name: str, parameters: list[dict], features: list[dict], printer: dict
         why = "measured with make_fit_test on this printer" if measured else "default gap per side for parts that fit together, not measured on this printer"
         parameters = [*parameters, {"name": "clearance", "value": measured or LIMITS["clearance_mm"]["value"], "source": "derived" if measured else "assumed", "why": why}]
     spec = {"name": name, "parameters": parameters, "features": features}
-    mesh, report, _ = _run(spec, False)
-    model = store.save(Model([Part(name, mesh)], parent, "design_part", notes={"design": spec}), name)
+    parts, report, _ = _run(spec, False)
+    if len(parts) == 1:
+        parts[0].name = name
+    model = store.save(Model(parts, parent, "design_part", notes={"design": spec}), name)
     used = json.dumps([features, [p["value"] for p in parameters]])
     values = {k: v for k, v in resolve(parameters).items() if k != "clearance" or "clearance" in used}
     return model, {
         "model_id": model.model_id,
-        "size_mm": geometry._r(mesh.extents),
+        "size_mm": geometry._r(model.merged().extents),
+        **({"parts": report["parts"]} if len(parts) > 1 else {}),
         "volume_mm3": round(report["volume"], 2),
         "parameters": values,
         "assumed_tell_the_user": {p["name"]: f"{values[p['name']]:g} mm. {p['why']}".strip() for p in parameters if p["source"] == "assumed" and p["name"] in values},

@@ -158,3 +158,17 @@ def leaning():
     foot = trimesh.creation.box((10, 10, 20), transform=trimesh.transformations.translation_matrix((0, 0, 10)))
     arm = trimesh.creation.box((120, 10, 10), transform=trimesh.transformations.translation_matrix((55, 0, 24)))
     return trimesh.boolean.union([foot, arm])
+
+
+def test_a_failed_start_is_tried_again_once(monkeypatch, tmp_path):
+    starts = []
+
+    def broken(*args, **kwargs):
+        starts.append(args)
+        raise OSError("0xc007001a")
+
+    monkeypatch.setattr(slicing.subprocess, "run", broken)
+    monkeypatch.setattr(slicing.time, "sleep", lambda s: None)
+    with pytest.raises(OrcaError, match="could not be started"):
+        slicing._run(["orca"], tmp_path, 5)
+    assert len(starts) == 2

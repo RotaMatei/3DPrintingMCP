@@ -18,6 +18,10 @@ Order that works: large bodies, then `shell`, then ribs and bosses, then holes, 
 
 `shell` fails on pointed or strongly tapered shapes. Hollow a `revolve` with a second, smaller `revolve` and `cut: true`.
 
+Several colours or filaments: give features a `part` name, such as `"part": "red"`. Cuts go through every part made so
+far; `round`, `chamfer` and `shell` change only their own part. Where parts overlap, the one that began later wins. Then
+`assign_materials` with those names. Stack colours by height where the design allows it: see the multi-material skill.
+
 Let bodies overlap by 0.01 mm or more instead of only touching.
 
 Ring of six holes: list six points such as `["r*cos(60)", "r*sin(60)", "t"]`. Angles are in degrees.

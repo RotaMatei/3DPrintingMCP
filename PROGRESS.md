@@ -33,6 +33,9 @@
 - 0.3.1: nine test designs (complex, funky, playful) were built, checked by eye and sliced. They showed two faults, now fixed:
   pictures left out holes and raised details seen straight on, and `optimize_print` spent its time on orientations that topple.
 
+- 0.4.0: a design can have several named parts, and filaments have real colours. Tried on a cathedral front, an abstract
+  sculpture, a space station and a V12 maquette with turbochargers and radiator (up to 176 features and four filaments).
+
 ## Next
 - Nothing planned.
 

@@ -98,7 +98,8 @@ def render(
     colours = np.tile(np.array(BASE, float), (len(mesh.faces), 1))
     if show == "materials":
         slots = np.concatenate([np.full(len(p.mesh.faces), p.slot) for p in model.parts])
-        colours = np.array(PALETTE, float)[(slots - 1) % len(PALETTE)]
+        chosen = {int(s): tuple(bytes.fromhex(c[1:])) for s, c in model.notes.get("colours", {}).items()}
+        colours = np.array([chosen.get(s, PALETTE[(s - 1) % len(PALETTE)]) for s in slots], float)
         labels = {f"slot {s}": np.flatnonzero(slots == s) for s in np.unique(slots)}
     elif show == "parts":
         owner = np.repeat(np.arange(len(model.parts)), [len(p.mesh.faces) for p in model.parts])
