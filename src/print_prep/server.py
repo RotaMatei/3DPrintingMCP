@@ -1,17 +1,19 @@
 """The MCP server: tool definitions only, the work happens in the other modules."""
 
+import json
 import shutil
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
 import anyio
+import numpy as np
 from mcp.server.elicitation import AcceptedElicitation, ElicitationResult
 from mcp.server.mcpserver import Context, Image, MCPServer
 from mcp.server.mcpserver.resolve import Elicit, Resolve
-from mcp_types import ToolAnnotations
+from mcp_types import CallToolResult, TextContent, ToolAnnotations
 from pydantic import BaseModel, Field, create_model
 
-from . import check, geometry, load, materials, optimize, printer, render, repair, slicing, store
+from . import check, connect, geometry, load, materials, optimize, preview, printer, render, repair, slicing, smooth, split, store
 from .store import Model, Part, UserError
 
 server = MCPServer(
@@ -19,6 +21,8 @@ server = MCPServer(
     instructions=(
         "Prepares 3D models for FDM printing with OrcaSlicer. Usual order: set_printer, load_model, inspect_model, "
         "render_model, check_printability, assign_materials if asked, optimize_print, export_print. "
+        "smooth_model, split_model, add_connectors and make_fit_test change the shape: suggest them when useful, but call "
+        "them only when the user asks. "
         "Lengths are millimetres and mass is grams. Tools that change geometry return a new model_id and keep the old one."
     ),
 )
@@ -166,7 +170,7 @@ def render_model(
     views: list[Literal["front", "back", "left", "right", "top", "bottom", "iso", "iso_back", "iso_below"]] | None = None,
     angle: tuple[float, float] | None = None,
     regions: list[str] | None = None,
-    show: Literal["", "thin_walls", "overhangs", "materials"] = "",
+    show: Literal["", "thin_walls", "overhangs", "materials", "parts"] = "",
     section_axis: Literal["", "x", "y", "z"] = "",
     section_at: float = 0,
 ) -> Image:
@@ -325,6 +329,206 @@ def export_print(model_id: str, path: str, overwrite: bool = False) -> dict[str,
         "findings_with_these_settings": _slicer_warnings(model),
         "needs_a_real_print_to_confirm": UNVERIFIED,
     }
+
+
+# --- only when the user asks -------------------------------------------------------
+
+ON_REQUEST = {"anthropic/requiresUserInteraction": True}  # Claude Code then prompts for every call, in every mode
+
+
+class Apply(BaseModel):
+    apply: bool = Field(title="Apply this change")
+
+
+def ask_apply(preview_id: str, ctx: Context) -> Elicit[Apply] | None:
+    if not preview_id or not can_ask(ctx):
+        return None
+    try:
+        return Elicit(preview.read(preview_id)["question"], Apply)
+    except UserError:
+        return None  # the tool body reports it
+
+
+Answer = Annotated[ElicitationResult[Any], Resolve(ask_apply)]
+
+
+def _agreed(answer: Any) -> str:
+    """Empty when the user said yes in the form, otherwise why not."""
+    if not isinstance(answer, AcceptedElicitation):
+        return {"decline": "the user declined", "cancel": "the user closed the form"}[answer.action]
+    if answer.data is None:
+        if preview.without_forms_allowed():
+            return ""
+        return "this client cannot show forms, so the user could not confirm. See PRINT_PREP_CONFIRM in the README"
+    return "" if answer.data.apply else "the user chose not to apply it"
+
+
+def _apply(action: str, preview_id: str, answer: Any) -> CallToolResult:
+    data = preview.read(preview_id, action)
+    if reason := _agreed(answer):
+        return _reply({"status": "not applied", "reason": reason, "changed": False})
+    return _reply({"status": "applied", "model_ids": preview.apply(data), "made_from": data["source"], **data["report"]})
+
+
+def _reply(report: dict, *images: bytes) -> CallToolResult:
+    text = TextContent(type="text", text=json.dumps(report))
+    return CallToolResult(content=[text, *(Image(data=i, format="png").to_image_content() for i in images)], structured_content=report)
+
+
+def _preview(action: str, source: list[str], models: list[tuple[str, Model]], question: str, report: dict, *images: bytes) -> CallToolResult:
+    preview_id = preview.create(action, source, models, question, report)
+    head = {"status": "preview only, nothing changed", "preview_id": preview_id, "next": "show the image and numbers to the user, then call again with only preview_id; a form asks them to confirm"}
+    return _reply(head | report, *images)
+
+
+@server.tool(annotations=STEP, meta=ON_REQUEST)
+def smooth_model(
+    answer: Answer,
+    model_id: str = "",
+    regions: list[str] | None = None,
+    strength: Literal["light", "medium", "strong"] = "medium",
+    keep_sharp: bool = True,
+    preview_id: str = "",
+) -> CallToolResult:
+    """Only when the user asks for smoothing. Smooth a rough surface without changing its volume.
+
+    First call: model_id and options, returns a preview with an image and the largest deviation. Second call:
+    preview_id alone, which asks the user and then applies it as a new model_id. regions limits it to those region ids.
+    Flat faces, holes and round mating surfaces stay exact unless keep_sharp is false.
+    """
+    if preview_id:
+        return _apply("smooth_model", preview_id, answer)
+    old = store.get(model_id)
+    new, report = smooth.smooth(old, regions or [], strength, keep_sharp)
+    gap = np.array([old.merged().extents[0] * 1.2, 0, 0])
+    image = preview.picture([("before", old, 0 * gap), ("after", new, gap)])
+    question = f"Smooth {model_id} ({strength})? The surface moves by up to {report['max_deviation_mm']} mm. The original is kept."
+    return _preview("smooth_model", [model_id], [(model_id, new)], question, report, image)
+
+
+@server.tool(annotations=STEP, meta=ON_REQUEST)
+def split_model(
+    answer: Answer,
+    model_id: str = "",
+    how: Literal["", "fit_printer", "fewer_supports", "plane", "region"] = "",
+    normal: Annotated[list[float], Field(min_length=3, max_length=3)] | None = None,
+    at: float = 0,
+    region: str = "",
+    preview_id: str = "",
+) -> CallToolResult:
+    """Only when the user asks to split the model. Cut it into pieces.
+
+    how: fit_printer proposes cuts that make every piece fit the bed and avoid thin or detailed areas; fewer_supports
+    finds the one cut that lowers supports most; plane cuts at dot(normal, point) = at, so normal [0, 0, 1] with at 30
+    cuts at z = 30; region cuts off a body or protrusion id. First call: model_id and these, returns a preview with
+    images and how each piece should lie on the bed. Second call: preview_id alone, which asks the user and then
+    creates one model_id per piece. Pieces keep their place, so add_connectors can join them; do that before
+    optimize_print.
+    """
+    if preview_id:
+        return _apply("split_model", preview_id, answer)
+    old, limits, extra = store.get(model_id), printer.rules(store.load_printer()), {}
+    if how == "plane" and normal and np.linalg.norm(normal) > 1e-9:
+        size = float(np.linalg.norm(normal))
+        cuts = [{"normal": (np.array(normal) / size).round(6).tolist(), "at": round(at / size, 4)}]
+        pieces = split.by_plane(old, normal, at / size)
+    elif how == "region" and region:
+        pieces, cuts = split.by_region(old, region), [{"region": region}]
+    elif how == "fit_printer":
+        pieces, cuts = split.to_fit(old, limits)
+    elif how == "fewer_supports":
+        pieces, cuts, extra = split.for_supports(old, limits)
+    else:
+        raise UserError("Choose how: fit_printer, fewer_supports, plane (with normal and at) or region (with region).")
+    report = split.report(old, pieces, cuts, limits) | extra
+    middle = old.merged().bounds.mean(0)
+    apart = preview.picture([(f"piece {i}", p, 0.4 * (p.merged().bounds.mean(0) - middle)) for i, p in enumerate(pieces, 1)])
+    planes = [(c["normal"], c["at"]) for c in cuts if "normal" in c]
+    whole = render.render(old, ["iso", "front"], planes=planes)
+    question = f"Split {model_id} into {len(pieces)} pieces? The original is kept."
+    return _preview("split_model", [model_id], [(f"{model_id}-piece", p) for p in pieces], question, report, whole, apart)
+
+
+class JointSize(BaseModel):
+    """Sizes in mm the user insists on. Leave out what they did not say; fitting values are then chosen."""
+
+    diameter: float | None = Field(None, gt=0, le=50, description="Pin or magnet diameter")
+    height: float | None = Field(None, gt=0, le=20, description="Magnet height")
+    width: float | None = Field(None, gt=0, le=100, description="Dovetail or clip width")
+    length: float | None = Field(None, gt=0, le=100, description="Clip arm length")
+    thickness: float | None = Field(None, gt=0, le=10, description="Clip arm thickness")
+    undercut: float | None = Field(None, gt=0, le=10, description="How far the clip hooks behind the edge")
+
+
+@server.tool(annotations=STEP, meta=ON_REQUEST)
+def add_connectors(
+    answer: Answer,
+    piece_a: str = "",
+    piece_b: str = "",
+    kind: Literal["", "pins", "dovetail", "snap_fit", "screw", "heat_set_insert", "magnet"] = "",
+    permanent: bool = False,
+    opened_often: bool = False,
+    load: Literal["little", "pull_apart", "sideways"] = "little",
+    screw_size: Literal["", "M2", "M2.5", "M3", "M4", "M5"] = "",
+    sizes: JointSize | None = None,
+    preview_id: str = "",
+) -> CallToolResult:
+    """Only when the user asks for connectors. Join two pieces that share a flat face, such as pieces from split_model.
+
+    Ask the user first: permanent or removable, opened often or not, which way the load pulls, and how much space there
+    is. Leave kind empty to get a recommendation from that. piece_a gets the tongue, clip arms or screw thread, piece_b
+    the matching holes. First call: the pieces and needs, returns a preview with an image, forces and strain. Second
+    call: preview_id alone, which asks the user and then creates new model_ids. Snap-fits that would break are refused
+    with the dimension to change. Clearance comes from make_fit_test when it was measured.
+    """
+    if preview_id:
+        return _apply("add_connectors", preview_id, answer)
+    a, b, active = store.get(piece_a), store.get(piece_b), printer.current()
+    asked = {k: v for k, v in sizes.model_dump().items() if v} if sizes else {}
+    models, report, axis = connect.connect(a, b, active, printer.rules(active), kind, permanent, opened_often, load, screw_size, asked)
+    gap = max(12.0, 0.4 * max(m.merged().extents.max() for _, m in models)) * axis
+    shifts = [0 * gap, 2 * gap, gap]
+    image = preview.picture([(name, m, shift) for (name, m), shift in zip(models, shifts)], ["iso", "iso_below", "front", "right"])
+    question = f"Add {report['joint'].replace('_', ' ')} joints between {piece_a} and {piece_b}? The original pieces are kept."
+    return _preview("add_connectors", [piece_a, piece_b], models, question, report, image)
+
+
+def ask_fit(preview_id: str, measured_clearance_mm: float, ctx: Context) -> Elicit[Apply] | None:
+    active = store.load_printer()
+    if measured_clearance_mm and active and can_ask(ctx):
+        return Elicit(f"Save {measured_clearance_mm} mm clearance per side as measured on your {active['model']}?", Apply)
+    return ask_apply(preview_id, ctx)
+
+
+@server.tool(annotations=STEP, meta=ON_REQUEST)
+def make_fit_test(
+    answer: Annotated[ElicitationResult[Any], Resolve(ask_fit)],
+    measured_clearance_mm: Annotated[float, Field(ge=0, le=1)] = 0,
+    preview_id: str = "",
+) -> CallToolResult:
+    """Only when the user asks for a fit test. A small strip of holes and a pin that show which clearance fits.
+
+    Call without arguments for a preview, then with preview_id to create it after the user confirms. Print it with the
+    filament and settings of the real parts. When the user says which hole fits best, call with measured_clearance_mm
+    set to that hole's clearance: after they confirm, it is saved with the printer and add_connectors uses it.
+    """
+    if measured_clearance_mm:
+        active = printer.current()
+        if reason := _agreed(answer):
+            return _reply({"status": "not saved", "reason": reason, "changed": False})
+        store.save_printer(active | {"clearance_mm": measured_clearance_mm})
+        return _reply({"status": "saved", "printer": active["model"], "clearance_mm": measured_clearance_mm})
+    if preview_id:
+        return _apply("make_fit_test", preview_id, answer)
+    model, gaps = connect.fit_test()
+    report = {
+        "clearance_mm_per_side_by_hole": {f"{i} notch{'es' if i > 1 else ''}": g for i, g in enumerate(gaps, 1)},
+        "size_mm": model.merged().extents.round(1).tolist(),
+        "how_to_use": "print it, push the pin into each hole, and tell Claude the notch count of the tightest hole it slides into by hand",
+        "needs_a_real_print_to_confirm": "everything: the slicer cannot show fit",
+    }
+    image = render.render(model, ["iso", "top"])
+    return _preview("make_fit_test", [], [("fit-test", model)], "Create the fit test coupon?", report, image)
 
 
 def main() -> None:

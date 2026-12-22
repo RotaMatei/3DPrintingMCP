@@ -72,3 +72,27 @@ def footed_plate():
 def floating_island():
     """An L arm whose tip starts in mid-air: a post, a bar at the top, and a block hanging from the bar."""
     return to_mesh(block(10, 10, 30) + block(40, 10, 5, (15, 0, 30)) + block(6, 6, 12, (30, 0, 18)))
+
+
+def rough_ball(noise=0.4):
+    """A 40 mm ball with random bumps, standing on a flat cut, with a 6 mm hole through it."""
+    ball = m3.Manifold.sphere(20, 96).trim_by_plane((0, 0, 1), -14) - m3.Manifold.cylinder(60, 3, 3, 48, True)
+    mesh = to_mesh(ball.refine_to_length(2))
+    radial = np.linalg.norm(mesh.vertices[:, :2], axis=1)
+    skin = (np.abs(np.linalg.norm(mesh.vertices, axis=1) - 20) < 0.1) & (mesh.vertices[:, 2] > -13.9) & (radial > 3.5)
+    out = mesh.vertices.copy()
+    out[skin] *= 1 + np.random.default_rng(0).uniform(-noise, noise, (skin.sum(), 1)) / 20
+    out[:, 2] = out[:, 2].clip(-14)  # keep the base flat
+    return trimesh.Trimesh(out, mesh.faces, process=False)
+
+
+def spool():
+    """Two 50 mm discs on a 12 mm axle: overhangs in every orientation."""
+    disc = m3.Manifold.cylinder(4, 25, 25, 96)
+    return to_mesh(disc + m3.Manifold.cylinder(30, 6, 6, 64).translate((0, 0, 4)) + disc.translate((0, 0, 34)))
+
+
+def long_bar_with_thin_middle():
+    """500 mm bar whose section from x = -30 to 30 is only a 1 mm web, and with a hole at x = 60."""
+    bar = block(500, 30, 20) - block(60, 40, 18, (0, 0, 1.5)) - m3.Manifold.cylinder(50, 5, 5, 48, True).translate((60, 0, 10))
+    return to_mesh(bar)

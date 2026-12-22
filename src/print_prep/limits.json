@@ -60,5 +60,134 @@
   "bed_temperature_gap_c": {
     "value": 20,
     "why": "Judgement: one bed temperature has to serve both filaments. PLA (65 C) and TPU (45 C), a common pair, sit right at this gap."
+  },
+  "snap_fit": {
+    "why": "Strain limits follow Bayer, Snap-Fit Joints for Plastics: A Design Guide, p. 11: a single joining may use about 70% of the yield strain. All printed-specimen values are for loads along the layers. Typical data sheet values, so a clip needs a real print to confirm.",
+    "repeated_use_factor": 0.6,
+    "repeated_use_why": "Bayer, Snap-Fit Joints for Plastics: A Design Guide, table 2: use about 60% for frequent separation and rejoining.",
+    "materials": {
+      "PLA": {
+        "modulus_mpa": 2750,
+        "strain": 0.019,
+        "friction": 0.6,
+        "why": "Bambu PLA Basic TDS V2.0, printed X-Y: bending modulus 2750 MPa, bending strength 76 MPa. The sheet gives no yield strain; bending strength / bending modulus = 2.8% is a low estimate of it. x 0.7 = 1.9%. Friction is not listed by Bayer; the PC on PC value is assumed."
+      },
+      "PETG": {
+        "modulus_mpa": 1500,
+        "strain": 0.035,
+        "friction": 0.6,
+        "why": "Prusament PETG TDS, printed horizontally: tensile modulus 1.5 GPa, elongation at yield 5.1%, x 0.7 = 3.5%. Friction is not listed by Bayer; the PC on PC value is assumed."
+      },
+      "ABS": {
+        "modulus_mpa": 2127,
+        "strain": 0.018,
+        "friction": 0.7,
+        "why": "Polymaker PolyLite ABS TDS, printed X-Y: bending modulus 2127 MPa, bending strength 56.2 MPa. The sheet gives no yield strain; bending strength / bending modulus = 2.6% is a low estimate of it. x 0.7 = 1.8%. Friction: Bayer table 3, ABS on ABS."
+      },
+      "ASA": {
+        "modulus_mpa": 3206,
+        "strain": 0.016,
+        "friction": 0.7,
+        "why": "Polymaker ASA TDS, printed X-Y: bending modulus 3206 MPa, bending strength 73.4 MPa. The sheet gives no yield strain; bending strength / bending modulus = 2.3% is a low estimate of it. x 0.7 = 1.6%. Friction assumed equal to ABS."
+      },
+      "PC-ABS": {
+        "modulus_mpa": 2081,
+        "strain": 0.022,
+        "friction": 0.6,
+        "why": "Polymaker PC-ABS TDS, printed X-Y: bending modulus 2081 MPa, bending strength 66.3 MPa. The sheet gives no yield strain; bending strength / bending modulus = 3.2% is a low estimate of it. x 0.7 = 2.2%, just below the 2.5% Bayer gives for moulded PC/ABS. Friction: Bayer table 3, PC on PC."
+      }
+    },
+    "lead_angle_deg": 30,
+    "return_angle_deg": {
+      "removable": 45,
+      "permanent": 90
+    },
+    "angles_why": "Bayer, Snap-Fit Joints for Plastics: A Design Guide, example I uses a 30 degree lead. 45 degrees back lets the joint be pulled apart, 90 degrees locks it."
+  },
+  "clip_orientation_extra_mm3": {
+    "value": 500,
+    "why": "Judgement: how much more support, by the optimizer's rough estimate, laying the clip arms flat may cost before another joint is offered. About 0.6 g of PLA."
+  },
+  "clearance_mm": {
+    "value": 0.2,
+    "why": "Judgement: gap on each side between joined parts when none was measured. Printers differ, so run make_fit_test."
+  },
+  "fit_test_clearances_mm": {
+    "value": [
+      0.05,
+      0.1,
+      0.15,
+      0.2,
+      0.25,
+      0.3,
+      0.4,
+      0.5
+    ],
+    "why": "Judgement: covers press fits to loose fits of common 0.4 mm nozzle printers."
+  },
+  "joint_wall_mm": {
+    "value": 1.2,
+    "why": "Judgement: about three 0.42 mm lines left around every hole, slot and pocket."
+  },
+  "magnet_mm": {
+    "value": [
+      6,
+      2
+    ],
+    "why": "Default when the user names no size: a common 6 x 2 mm disc."
+  },
+  "screws": {
+    "why": "insert_*: Heat-Set Insert Specifications, Albany County Fasteners 2025, longest listed insert. through: ISO 273 medium fit. head: ISO 4762 socket head. tap = 0.8 x thread diameter, a usual rule for screws that cut their own thread in plastic (judgement). Insert brands differ, so the maker's hole size wins.",
+    "sizes": {
+      "M2": {
+        "insert_hole": 3.2,
+        "insert_length": 5,
+        "insert_wall": 0.75,
+        "through": 2.4,
+        "head": 3.8,
+        "tap": 1.6,
+        "diameter": 2
+      },
+      "M2.5": {
+        "insert_hole": 3.7,
+        "insert_length": 6,
+        "insert_wall": 0.75,
+        "through": 2.9,
+        "head": 4.5,
+        "tap": 2.0,
+        "diameter": 2.5
+      },
+      "M3": {
+        "insert_hole": 4.0,
+        "insert_length": 6,
+        "insert_wall": 0.95,
+        "through": 3.4,
+        "head": 5.5,
+        "tap": 2.4,
+        "diameter": 3
+      },
+      "M4": {
+        "insert_hole": 5.3,
+        "insert_length": 8,
+        "insert_wall": 1.25,
+        "through": 4.5,
+        "head": 7,
+        "tap": 3.2,
+        "diameter": 4
+      },
+      "M5": {
+        "insert_hole": 6.4,
+        "insert_length": 10,
+        "insert_wall": 1.45,
+        "through": 5.5,
+        "head": 8.5,
+        "tap": 4.0,
+        "diameter": 5
+      }
+    }
+  },
+  "bed_margin_mm": {
+    "value": 10,
+    "why": "Judgement: split_model keeps pieces this much smaller than the bed, 5 mm on each side, for a brim."
   }
 }

@@ -15,8 +15,11 @@
 
 - Stage 4: assign_materials, with warnings for nozzle and bed temperatures, bonding, flexible filament and missing slots.
 
+- Stage 5: smooth_model, split_model, add_connectors, make_fit_test. Each shows a preview first and changes nothing
+  until the user confirms, tested for yes, no, decline, cancel and clients without forms on both protocols.
+
 ## Next
-- Stage 5: smooth_model, split_model, add_connectors, make_fit_test.
+- Stage 6: skills, plugin packaging, README, full run in Claude Code.
 
 ## Open problems
 - The brief asks that optimize_print beats the default profile on the T-shape. The default profile prints the arms in
@@ -24,3 +27,5 @@
   plus the supports it needs, the saving is 1.72 g (34 %). Both numbers are reported.
 - With two filaments the model stays centred next to the prime tower, so parts within about 70 mm of the bed size
   are refused with an explanation, even if they would fit pushed to one side.
+- Snap-fits are offered for PLA, PETG, ABS, ASA and PC-ABS only. No sourced strain limit was found for other printed
+  filaments, so the tool refuses them and suggests another joint.

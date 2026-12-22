@@ -81,13 +81,17 @@ def render(
     line_width: float = 0.42,
     size: int = 560,
 ) -> bytes:
-    """PNG with one tile per view. `show` is '', thin_walls, overhangs or materials."""
+    """PNG with one tile per view. `show` is '', thin_walls, overhangs, materials or parts."""
     mesh, labels = model.merged(), {}
     colours = np.tile(np.array(BASE, float), (len(mesh.faces), 1))
     if show == "materials":
         slots = np.concatenate([np.full(len(p.mesh.faces), p.slot) for p in model.parts])
         colours = np.array(PALETTE, float)[(slots - 1) % len(PALETTE)]
         labels = {f"slot {s}": np.flatnonzero(slots == s) for s in np.unique(slots)}
+    elif show == "parts":
+        owner = np.repeat(np.arange(len(model.parts)), [len(p.mesh.faces) for p in model.parts])
+        colours = np.array(PALETTE, float)[owner % len(PALETTE)]
+        labels = {p.name: np.flatnonzero(owner == i) for i, p in enumerate(model.parts)}
     elif show == "overhangs":
         steep = (mesh.face_normals[:, 2] < -np.sin(np.radians(overhang_deg))) & (mesh.triangles_center[:, 2] > mesh.bounds[0, 2] + 0.05)
         colours[steep] = RED

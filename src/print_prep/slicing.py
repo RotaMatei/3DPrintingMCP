@@ -149,7 +149,8 @@ def _run(command: list[str], folder: Path, timeout: float) -> None:
         if "between WipeTower and" in log or "Prime tower is partially outside" in log + done.stderr + reason:
             # shortcut: the model stays centred, so parts up to about 40 mm smaller than the bed are refused; push the model aside if that matters
             raise OrcaError("There is no room on the bed for the prime tower next to this model. Use one filament, or print the parts separately and join them.")
-        text = (done.stderr.strip() or reason or f"exit code {done.returncode}")[:600]
+        logged = log.partition("found slicing warnings: ")[2].strip()
+        text = (done.stderr.strip() or reason or logged or f"exit code {done.returncode}")[:600]
         raise OrcaError(f"OrcaSlicer refused to slice this: {text}")
 
 

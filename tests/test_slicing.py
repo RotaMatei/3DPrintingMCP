@@ -102,3 +102,9 @@ def test_exported_project_reopens_with_its_settings(stored, a1, tmp_path):
 
 def test_default_rules_without_a_printer():
     assert rules(None) == Rules()
+
+
+def test_the_slicers_own_reason_is_shown(stored, a1):
+    apart = stored(shapes.to_mesh(shapes.block(10, 10, 10) + shapes.block(10, 10, 10, (0, 0, 30))))
+    with pytest.raises(slicing.OrcaError, match="empty layers"):
+        slicing.slice_model(apart, a1)

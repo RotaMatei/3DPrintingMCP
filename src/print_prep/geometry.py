@@ -271,19 +271,6 @@ def centre_of_mass(mesh: trimesh.Trimesh) -> np.ndarray:
     return mesh.center_mass if mesh.is_watertight and abs(mesh.volume) > 1e-9 else mesh.convex_hull.center_mass
 
 
-def nearest_region(model: Model, faces: np.ndarray) -> str:
-    """Id of the surface region holding most of these faces."""
-    best, score = "", 0
-    wanted = np.unique(faces)
-    for r in regions(model):
-        if r.kind in ("protrusion", "body"):
-            continue
-        n = len(np.intersect1d(wanted, r.faces, assume_unique=True))
-        if n > score:
-            best, score = r.id, n
-    return best
-
-
 def inspect(model: Model) -> dict:
     """Everything Claude needs to know about a shape, as numbers."""
     mesh, found = model.merged(), regions(model)

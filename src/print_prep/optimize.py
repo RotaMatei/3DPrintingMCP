@@ -58,7 +58,10 @@ def turned(model: Model, down: np.ndarray) -> Model:
     for p in parts:
         p.mesh.apply_transform(matrix)
     place(parts)
-    return Model(parts, model.model_id, "optimize_print", model.materials, {}, model.notes)
+    notes = dict(model.notes)
+    if "clip_axis" in notes:
+        notes["clip_axis"] = (rotation @ notes["clip_axis"]).round(6).tolist()
+    return Model(parts, model.model_id, "optimize_print", model.materials, {}, notes)
 
 
 def resting_faces(model: Model) -> list[tuple[np.ndarray, str]]:
@@ -80,6 +83,11 @@ def resting_faces(model: Model) -> list[tuple[np.ndarray, str]]:
             name = f"{'-+'[int(normal[axis] > 0)]}{'xyz'[axis]} side down" if abs(normal[axis]) > 0.9998 else f"face with normal {np.round(normal, 2).tolist()} down"
             out.append((normal, name))
     return out
+
+
+def lies_flat(axis) -> bool:
+    """Whether a direction is close enough to horizontal for a clip arm to bend along its layers."""
+    return abs(axis[2]) < 0.3
 
 
 def quick_score(model: Model, limits: Rules) -> float:
@@ -143,6 +151,10 @@ def optimize(model: Model, intended_use: str, budget: float, progress: Callable[
     fits = [(m, n) for m, n in options if m.merged().extents[2] <= limits.height and check.bed_angle(m.merged(), limits) is not None]
     if not fits:
         raise UserError("The model does not fit this printer in any stable orientation. split_model can cut it, if the user wants that.")
+    if "clip_axis" in model.notes:  # snap-fit arms must lie along the layers, or they break between them
+        fits = [o for o in fits if lies_flat(o[0].notes["clip_axis"])]
+        if not fits:
+            raise UserError("No orientation that fits the printer lays the snap-fit arms along the layers. Use another joint.")
     ranked = sorted(fits, key=lambda o: quick_score(o[0], limits))
     chosen = ranked[:KEEP_ORIENTATIONS]
     if fits[0][1] == "as loaded" and all(n != "as loaded" for _, n in chosen):
@@ -198,7 +210,7 @@ def optimize(model: Model, intended_use: str, budget: float, progress: Callable[
         raise UserError(f"No setup met the limits: {reasons}")
 
     def report(c: Candidate) -> dict:
-        saved = store.save(Model(c.model.parts, model.model_id, "optimize_print", model.materials, c.settings, model.notes), model.model_id)
+        saved = store.save(Model(c.model.parts, model.model_id, "optimize_print", model.materials, c.settings, c.model.notes), model.model_id)
         return {"model_id": saved.model_id, **c.label(), **c.result.as_dict()}
 
     best = tried[0]

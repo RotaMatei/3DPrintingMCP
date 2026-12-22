@@ -132,3 +132,84 @@ async def test_optimize_and_export(tmp_path):
         assert done["total_g"] == best["total_g"] and done["findings_with_these_settings"] == []
         result = await client.call_tool("export_print", {"model_id": best["model_id"], "path": target})
         assert result.is_error and "already exists" in result.content[0].text
+
+
+# --- tools that only run on request, and only after a yes ---------------------------
+
+
+async def ready(client, tmp_path):
+    shapes.t_shape().export(tmp_path / "t.stl")
+    await client.call_tool("set_printer", {"model": "Bambu Lab A1", "nozzle": "0.4", "filament_slots": 1})
+    return (await call(client, "load_model", path=str(tmp_path / "t.stl")))["model_id"]
+
+
+def model_files(home):
+    return sorted(p.name for p in (home / "models").iterdir())
+
+
+async def test_on_request_tools_say_so():
+    async with Client(server) as client:
+        tools = {t.name: t for t in (await client.list_tools()).tools}
+    for name in ("smooth_model", "split_model", "add_connectors", "make_fit_test"):
+        assert tools[name].description.startswith("Only when the user asks")
+        assert tools[name].meta["anthropic/requiresUserInteraction"] is True
+
+
+@pytest.mark.parametrize("mode", [NEW, OLD])
+@pytest.mark.parametrize("answer", ["yes", "no", "decline", "cancel", "no form"])
+async def test_nothing_changes_without_a_yes(tmp_path, home, mode, answer):
+    asked = []
+
+    async def user(ctx, params):
+        asked.append(params.message)
+        action = "accept" if answer in ("yes", "no") else answer
+        return ElicitResult(action=action, content={"apply": answer == "yes"} if action == "accept" else None)
+
+    async with Client(server, mode=mode, elicitation_callback=None if answer == "no form" else user) as client:
+        t = await ready(client, tmp_path)
+        before = model_files(home)
+        shown = {}
+        for name, args in {
+            "split_model": {"model_id": t, "how": "plane", "normal": [0, 0, 1], "at": 30},
+            "smooth_model": {"model_id": t, "keep_sharp": False},
+            "make_fit_test": {},
+        }.items():
+            result = await client.call_tool(name, args)
+            assert not result.is_error, result.content
+            assert result.content[1].mime_type == "image/png" and "nothing changed" in result.structured_content["status"]
+            shown[name] = result.structured_content["preview_id"]
+        assert model_files(home) == before and asked == []  # a preview neither asks nor stores a model
+        for name, preview_id in shown.items():
+            got = await call(client, name, preview_id=preview_id)
+            assert (got["status"] == "applied") == (answer == "yes"), got
+        saved = await call(client, "make_fit_test", measured_clearance_mm=0.25)
+        assert (saved["status"] == "saved") == (answer == "yes")
+        assert ((await call(client, "set_printer"))["measured_clearance_mm"] == 0.25) == (answer == "yes")
+        assert (model_files(home) == before) == (answer != "yes")
+        assert len(asked) == (0 if answer == "no form" else 4)
+        result = await client.call_tool("smooth_model", {"preview_id": shown["split_model"]})
+        assert result.is_error and "Unknown preview_id" in result.content[0].text
+
+
+async def test_operator_can_rely_on_the_clients_own_prompt(tmp_path, home, monkeypatch):
+    monkeypatch.setenv("PRINT_PREP_CONFIRM", "permission")
+    async with Client(server) as client:
+        t = await ready(client, tmp_path)
+        shown = await call(client, "split_model", model_id=t, how="plane", normal=[0, 0, 1], at=30)
+        assert len((await call(client, "split_model", preview_id=shown["preview_id"]))["model_ids"]) == 2
+
+
+async def test_split_then_connect(tmp_path, home):
+    async def yes(ctx, params):
+        return ElicitResult(action="accept", content={"apply": True})
+
+    async with Client(server, elicitation_callback=yes) as client:
+        shapes.to_mesh(shapes.block(80, 30, 60)).export(tmp_path / "bar.stl")
+        await ready(client, tmp_path)
+        bar = (await call(client, "load_model", path=str(tmp_path / "bar.stl")))["model_id"]
+        shown = await call(client, "split_model", model_id=bar, how="plane", normal=[1, 0, 0], at=0)
+        a, b = (await call(client, "split_model", preview_id=shown["preview_id"]))["model_ids"]
+        shown = await call(client, "add_connectors", piece_a=a, piece_b=b, kind="pins", sizes={"diameter": 5})
+        done = await call(client, "add_connectors", preview_id=shown["preview_id"])
+        assert len(done["model_ids"]) == 3 and done["hole_diameter_mm"] == 5.4
+        assert (await call(client, "slice_and_estimate", model_id=done["model_ids"][2]))["total_g"] > 0

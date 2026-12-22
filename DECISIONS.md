@@ -28,3 +28,15 @@
 - **Every slot gets its own colour, and multi-filament jobs use `--arrange 1`.** Two slots with the same preset and colour
   count as one filament for OrcaSlicer, which then drops the prime tower without saying so. Without arranging, the
   tower stays at a fixed spot that can lie outside small beds.
+- **On-request tools take two calls.** The first returns a preview and stores it apart from the models. The second, with
+  its `preview_id`, asks the user and applies it. The question can so be built from the call's arguments alone, and the
+  user sees the image before the form. Clients without forms cannot apply anything unless the operator sets
+  `PRINT_PREP_CONFIRM=permission`.
+- **manifold3d primitives cover all joints**, so build123d is not used.
+- **Pins are separate parts, printed lying down.** Pins moulded onto a cut face would stand across the layers and keep
+  that face off the bed.
+- **Snap-fit strain limits** follow Bayer's snap-fit guide (70 % of yield strain once, 60 % of that for repeated use),
+  applied to data sheets of printed specimens. Values and sources are in `limits.json`.
+- **Clip arms must lie along the layers.** add_connectors refuses clips when that orientation costs much more support, and
+  optimize_print skips orientations that would stand the arms up.
+- **Smoothing moves points only along the surface normal.** Plain Taubin smoothing folded the surface next to holes.

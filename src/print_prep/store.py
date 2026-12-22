@@ -55,10 +55,10 @@ def _folder(name: str) -> Path:
     return path
 
 
-def save(model: Model, base: str) -> Model:
-    """Store a model under the next free id for `base`."""
+def save(model: Model, base: str, where: str = "models") -> Model:
+    """Store a model under the next free id for `base`. Changes waiting for the user go to where="previews"."""
     base = re.sub(r"[^a-z0-9]+", "-", re.sub(r"-\d+$", "", base.lower())).strip("-")[:24] or "model"
-    folder, n = _folder("models"), 1
+    folder, n = _folder(where), 1
     while True:
         try:
             (folder / f"{base}-{n}.json").touch(exist_ok=False)
@@ -82,8 +82,8 @@ def save(model: Model, base: str) -> Model:
     return model
 
 
-def get(model_id: str) -> Model:
-    folder = _folder("models")
+def get(model_id: str, where: str = "models") -> Model:
+    folder = _folder(where)
     known = sorted(p.stem for p in folder.glob("*.npz"))
     if model_id not in known:
         raise UserError(f"Unknown model_id {model_id!r}. Known: {', '.join(known[-20:]) or 'none, call load_model first'}")
