@@ -30,6 +30,8 @@
 
 - 0.3.0: `design_part`, `revise_part`, `export_step`, and the skills design-part, revise-part and print-together. A
   three-turn run in Claude Code (design a hook, change it, print it) read one skill per turn at most.
+- 0.3.1: nine test designs (complex, funky, playful) were built, checked by eye and sliced. They showed two faults, now fixed:
+  pictures left out holes and raised details seen straight on, and `optimize_print` spent its time on orientations that topple.
 
 ## Next
 - Nothing planned.

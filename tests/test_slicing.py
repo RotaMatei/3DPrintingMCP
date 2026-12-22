@@ -5,9 +5,12 @@ import subprocess
 import zipfile
 from pathlib import Path
 
+import numpy as np
 import pytest
 import shapes
+import trimesh
 
+from print_prep import optimize as optimizer
 from print_prep import slicing, store
 from print_prep.check import Rules, Setup, check
 from print_prep.load import read
@@ -130,3 +133,28 @@ def test_a_lighter_setup_with_a_shape_problem_is_offered_not_chosen(stored, a1):
     assert out["still_failing"] == [] and other["total_g"] < out["winner"]["total_g"]
     assert [f["code"] for f in other["fails"]] == ["thin_wall"]
     assert slicing.slice_model(store.get(other["model_id"]), a1, store.get(other["model_id"]).settings).grams == pytest.approx(other["total_g"], abs=0.01)
+
+
+def test_toppling_orientations_skip_the_slow_check_and_a_short_budget_says_so(stored, a1, monkeypatch):
+    model, limits, layered = stored(shapes.t_shape()), rules(a1), []
+    real = optimizer.check.check
+
+    def counted(m, *args, **kw):
+        if kw.get("layers", True):
+            layered.append(m)
+        return real(m, *args, **kw)
+
+    monkeypatch.setattr(optimizer.check, "check", counted)
+    use, process = optimizer.USES["functional"], {}
+    fallen = optimizer.turned(stored(leaning()), np.array([0, 0, -1.0]))
+    (only,) = optimizer._setups(fallen, "as loaded", limits, use, process)
+    assert "tips_over" in {f.code for f in only.findings} and not layered
+    with pytest.raises(UserError, match="larger time_budget_s"):
+        optimize(model, "", 0.01)
+
+
+def leaning():
+    """A small foot with a heavy arm far to one side."""
+    foot = trimesh.creation.box((10, 10, 20), transform=trimesh.transformations.translation_matrix((0, 0, 10)))
+    arm = trimesh.creation.box((120, 10, 10), transform=trimesh.transformations.translation_matrix((55, 0, 24)))
+    return trimesh.boolean.union([foot, arm])

@@ -16,6 +16,8 @@ Any body with `cut: true` removes material.
 
 Order that works: large bodies, then `shell`, then ribs and bosses, then holes, then `round` and `chamfer` last.
 
+`shell` fails on pointed or strongly tapered shapes. Hollow a `revolve` with a second, smaller `revolve` and `cut: true`.
+
 Let bodies overlap by 0.01 mm or more instead of only touching.
 
 Ring of six holes: list six points such as `["r*cos(60)", "r*sin(60)", "t"]`. Angles are in degrees.

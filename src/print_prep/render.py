@@ -31,6 +31,15 @@ def _camera(view: str | list[float]) -> tuple[np.ndarray, np.ndarray, np.ndarray
     return toward, right, np.cross(toward, right)
 
 
+def _steps(points: np.ndarray, normals: np.ndarray, pixel: float, axis: int) -> np.ndarray:
+    """Where a pixel lies in front of or behind the surface of the pixel before it, although both may face the same way."""
+    a, b = (np.take(points, range(k, points.shape[axis] - 1 + k), axis) for k in (0, 1))
+    m, n = (np.take(normals, range(k, points.shape[axis] - 1 + k), axis) for k in (0, 1))
+    gap = b - a
+    off = np.minimum(np.abs((gap * m).sum(2)), np.abs((gap * n).sum(2)))
+    return off > np.maximum(0.5 * pixel, 0.2 * np.linalg.norm(gap, axis=2))  # the second limit keeps curved faces clean
+
+
 def _draw(mesh: trimesh.Trimesh, colours: np.ndarray, labels: dict[str, np.ndarray], view, size: int, title: str, planes) -> Image.Image:
     toward, right, up = _camera(view)
     flat = np.column_stack([mesh.vertices @ right, mesh.vertices @ up])
@@ -46,16 +55,19 @@ def _draw(mesh: trimesh.Trimesh, colours: np.ndarray, labels: dict[str, np.ndarr
     light = 0.45 + 0.4 * np.clip(normals @ toward, 0, 1) + 0.15 * np.clip(normals @ (up * 0.8 + right * 0.6), 0, 1)
     pixels[seen] = colours[hit[seen]] * light[:, None]
     grid = hit.reshape(size, size)
-    edge = np.zeros((size, size), bool)  # outline where neighbouring pixels bend sharply
+    depth = np.einsum("ij,ij->i", mesh.triangles[hit[seen], 0] - origins[seen], normals) / -(normals @ toward + 1e-12)
+    points = np.zeros((size * size, 3))
+    points[seen] = origins[seen] - depth[:, None] * toward
+    edge = np.zeros((size, size), bool)  # outline where neighbouring pixels bend sharply or lie at another depth
     facing = np.where(seen[:, None], mesh.face_normals[hit], 0).reshape(size, size, 3)
     edge[:, 1:] |= (facing[:, 1:] * facing[:, :-1]).sum(2) < 0.9
     edge[1:] |= (facing[1:] * facing[:-1]).sum(2) < 0.9
+    edge[:, 1:] |= _steps(points.reshape(size, size, 3), facing, span / size, 1)
+    edge[1:] |= _steps(points.reshape(size, size, 3), facing, span / size, 0)
     edge &= (grid >= 0) | np.roll(grid >= 0, 1, 0) | np.roll(grid >= 0, 1, 1)
     pixels.reshape(size, size, 3)[edge] = (40, 44, 52)
     for normal, offset in planes:
-        depth = np.einsum("ij,ij->i", mesh.triangles[hit[seen], 0] - origins[seen], normals) / -(normals @ toward + 1e-12)
-        points = origins[seen] - depth[:, None] * toward
-        pixels[np.flatnonzero(seen)[np.abs(points @ np.asarray(normal) - offset) < span / size * 1.5]] = RED
+        pixels[np.flatnonzero(seen)[np.abs(points[seen] @ np.asarray(normal) - offset) < span / size * 1.5]] = RED
     image = Image.fromarray(pixels.reshape(size, size, 3).clip(0, 255).astype(np.uint8))
     draw, font = ImageDraw.Draw(image), ImageFont.load_default(max(13, size // 40))
     for name, faces in labels.items():

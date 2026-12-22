@@ -104,13 +104,16 @@ def quick_score(model: Model, limits: Rules) -> float:
 
 def _setups(model: Model, facing: str, limits: Rules, use: dict, process: dict) -> list[Candidate]:
     """Slicer settings worth trying for one orientation, each already past the printability limits."""
-    bare = check.check(model, limits)
-    needs = [f for f in bare if f.fix == "supports"]
     brim, why = 0, []
     for brim in LIMITS["brim_widths_mm"]["value"]:
         left = check.check(model, limits, Setup(True, brim), layers=False)
         if not any(f.fix in ("brim", "orientation") for f in left):
             break
+    else:  # no brim holds it, so spare it the slow check of every layer
+        settings = {"support_type": "none", "support_threshold_angle": "0", "wall_loops": str(use["walls"]), "sparse_infill_density": f"{use['infill_percent']}%"}
+        return [Candidate(model, facing, Setup(False, brim), settings, left, why)]
+    bare = check.check(model, limits)
+    needs = [f for f in bare if f.fix == "supports"]
     if brim:
         why.append(f"{brim} mm brim: " + "; ".join(f"{f.code} ({f.measured:.3g}, limit {f.limit:g} {f.unit})" for f in bare if f.fix in ("brim", "orientation")))
     if needs:
@@ -211,7 +214,9 @@ def optimize(model: Model, intended_use: str, budget: float, progress: Callable[
     flawed = [c for c in tried if len(c.findings) != fewest]
     tried = [c for c in tried if len(c.findings) == fewest]
     if not tried:
-        reasons = "; ".join(sorted({r for c in rejected for r in c["rejected_for"]})) or "the time budget ran out before a slice finished"
+        if any(not c.result and not c.problem for c in candidates) or time.monotonic() >= deadline:
+            raise UserError(f"The time budget of {budget:g} s ran out before a usable setup was sliced. Call again with a larger time_budget_s.")
+        reasons = "; ".join(sorted({r for c in rejected for r in c["rejected_for"]}))
         raise UserError(f"No setup met the limits: {reasons}")
 
     def report(c: Candidate) -> dict:
